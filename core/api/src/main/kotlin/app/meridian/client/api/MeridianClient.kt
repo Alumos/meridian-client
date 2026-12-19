@@ -1,0 +1,153 @@
+package app.meridian.client.api
+
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.URLBuilder
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import io.ktor.http.setCookie
+import io.ktor.http.takeFrom
+import io.ktor.serialization.kotlinx.json.json
+
+/** A failed call; [message] is the server's explanation, ready to show. */
+class MeridianException(
+    val status: Int,
+    val code: String,
+    override val message: String,
+) : Exception(message)
+
+/** Result of signing in: the user and the session token for later requests. */
+data class SignedIn(val user: SessionUser, val token: String)
+
+/**
+ * Client for Meridian's own REST API (`/api/v1`). One instance per server and session: [token]
+ * is sent as `Authorization: Bearer`.
+ */
+class MeridianClient(
+    val baseUrl: String,
+    engine: HttpClientEngine,
+    private val token: String? = null,
+) : AutoCloseable {
+
+    val http: HttpClient = HttpClient(engine) {
+        expectSuccess = false
+        install(ContentNegotiation) { json(MeridianJson) }
+        defaultRequest {
+            url("$baseUrl/")
+            token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+        }
+    }
+
+    /** Signs in; the server hands the session token out as the `meridian_session` cookie. */
+    suspend fun login(username: String, password: String, deviceName: String?): SignedIn {
+        val response = http.post("api/v1/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody(LoginRequest(username, password, deviceName = deviceName))
+        }
+        val user = unwrap<LoginResponse>(response).user
+        val sessionToken = response.setCookie()
+            .firstOrNull { it.name == SESSION_COOKIE && it.value.isNotEmpty() }
+            ?.value
+            ?: throw MeridianException(response.status.value, "NO_SESSION_TOKEN", "服务器没有返回登录凭据")
+        return SignedIn(user, sessionToken)
+    }
+
+    suspend fun me(): SessionUser = unwrap(http.get("api/v1/auth/me"))
+
+    suspend fun home(): CinemaHome = unwrap(http.get("api/v1/cinema/home"))
+
+    suspend fun item(id: String): ItemDetail = unwrap(http.get("api/v1/cinema/items/$id"))
+
+    /** A fresh signed play address plus resume point and stream info. */
+    suspend fun playbackSession(mediaFileId: String): PlaybackSession =
+        unwrap(http.post("api/v1/playback/$mediaFileId/session"))
+
+    /**
+     * Starts a server-side conversion at [startMs] limited to [height] and [videoKbps]. Throws with
+     * code `TRANSCODE_CONFIRM` when the viewer is away from home and has not [confirmed].
+     */
+    suspend fun transcode(
+        mediaFileId: String,
+        startMs: Long,
+        height: Int,
+        videoKbps: Int,
+        confirmed: Boolean,
+    ): TranscodeSession = unwrap(
+        http.post("api/v1/playback/$mediaFileId/transcode") {
+            contentType(ContentType.Application.Json)
+            setBody(TranscodeRequest(startMs.coerceAtLeast(0), height, videoKbps, confirmed = confirmed))
+        },
+    )
+
+    /** Frees the server's conversion at once; errors are ignored. */
+    suspend fun closeTranscode(sessionId: String) {
+        try {
+            http.delete("api/v1/playback/transcode/$sessionId")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The session ends on its own once nobody reads it.
+        }
+    }
+
+    /** Saves the position; [stopped] tells the server the stream no longer counts against the drive. */
+    suspend fun reportProgress(mediaFileId: String, positionMs: Long, durationMs: Long, stopped: Boolean = false) {
+        unwrap<kotlinx.serialization.json.JsonElement>(
+            http.put("api/v1/playback/progress") {
+                contentType(ContentType.Application.Json)
+                setBody(ProgressReport(mediaFileId, positionMs.coerceAtLeast(0), durationMs.coerceAtLeast(0), stopped, CLIENT_NAME))
+            },
+        )
+    }
+
+    /** Turns a server-relative path (`/play/...`) into a full address. */
+    fun absolute(path: String): String =
+        if ("://" in path) path else "$baseUrl/${path.trimStart('/')}"
+
+    /** Address of a cached image; [width] asks the server for a resized copy. */
+    fun imageUrl(sha256: String?, width: Int? = null): String? {
+        if (sha256.isNullOrBlank()) return null
+        return if (width != null) "$baseUrl/api/v1/images/$sha256?w=$width" else "$baseUrl/api/v1/images/$sha256"
+    }
+
+    override fun close() = http.close()
+
+    private suspend inline fun <reified T> unwrap(response: HttpResponse): T {
+        if (response.status.isSuccess()) return response.body<Envelope<T>>().data
+        val problem = runCatching { response.body<Problem>() }.getOrNull()
+        val message = problem?.detail?.takeIf { it.isNotBlank() }
+            ?: problem?.title?.takeIf { it.isNotBlank() }
+            ?: "请求失败（HTTP ${response.status.value}）"
+        throw MeridianException(response.status.value, problem?.code.orEmpty(), message)
+    }
+
+    companion object {
+        const val SESSION_COOKIE = "meridian_session"
+        const val CLIENT_NAME = "android"
+    }
+}
+
+/**
+ * Turns what a user typed (`192.168.1.2:8080`, `https://nas.example.com/`) into a base URL without
+ * a trailing slash, or `null` when it is not an address.
+ */
+fun normalizeServerUrl(input: String): String? {
+    val trimmed = input.trim().trimEnd('/')
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+    val withScheme = if ("://" in trimmed) trimmed else "http://$trimmed"
+    val url = runCatching { URLBuilder().takeFrom(withScheme).build() }.getOrNull() ?: return null
+    if (url.protocol.name !in setOf("http", "https") || url.host.isBlank()) return null
+    return withScheme
+}

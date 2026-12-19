@@ -1,0 +1,40 @@
+[tools]
+java = "temurin-17.0.21.1+2"
+
+# Everything Android and Gradle download stays under one folder; `rm -rf ~/.cache/meridian-client`
+# removes it all.
+[env]
+MERIDIAN_CLIENT_CACHE = "{{env.HOME}}/.cache/meridian-client"
+ANDROID_HOME = "{{env.HOME}}/.cache/meridian-client/android-sdk"
+ANDROID_USER_HOME = "{{env.HOME}}/.cache/meridian-client/android"
+ANDROID_AVD_HOME = "{{env.HOME}}/.cache/meridian-client/android/avd"
+GRADLE_USER_HOME = "{{env.HOME}}/.cache/meridian-client/gradle"
+_.path = [
+  "{{env.HOME}}/.cache/meridian-client/android-sdk/cmdline-tools/latest/bin",
+  "{{env.HOME}}/.cache/meridian-client/android-sdk/platform-tools",
+  "{{env.HOME}}/.cache/meridian-client/android-sdk/emulator",
+]
+
+[tasks.setup-sdk]
+description = "下载并安装 Android SDK（会接受 Android SDK 许可协议）"
+run = "scripts/setup-sdk.sh"
+
+[tasks.apk]
+description = "构建 debug APK（arm64-v8a、armeabi-v7a 和通用包）"
+run = "./gradlew :app:assembleDebug"
+
+[tasks.test]
+description = "运行单元测试"
+run = "./gradlew test"
+
+[tasks.check]
+description = "单元测试 + Android Lint"
+run = "./gradlew test :app:lintDebug"
+
+[tasks.build-image]
+description = "构建容器版构建环境（linux/amd64，供 CI 或其他机器使用）"
+run = "docker build --platform linux/amd64 -f docker/android-build.Dockerfile -t meridian-client-build:latest docker"
+
+[tasks.docker-apk]
+description = "在容器里构建 debug APK"
+run = "scripts/gradle.sh :app:assembleDebug"

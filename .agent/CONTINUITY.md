@@ -1,0 +1,33 @@
+# CONTINUITY — meridian-client
+
+[PLANS]
+- 2026-12-19T10:30Z [USER] 第一版「能看能切画质」，分切片推进：
+  - 1a 骨架、登录、首页（完成，真实登录验收通过）；
+  - 1b 详情和剧集、Media3 原画播放、调用 `/playback/{id}/transcode` 切换画质、进度上报与续播、CDN 拒绝时重新取链接（完成，画面效果待真机验收）；
+  - 1c 电视界面（Compose for TV、方向键焦点）；
+  - v2 libmpv、字幕、弹幕、跳过片头片尾、多音轨。
+
+[DECISIONS]
+- 2026-12-19T08:45Z [USER] 独立仓库；Android 原生，一个 APK 覆盖手机、平板和电视；Material 3 Expressive；arm64-v8a 和 armeabi-v7a 两个包；参考 CineIsle 的播放器思路，不基于它改造；在 Mac 上原生构建。是否支持 iPhone：UNCONFIRMED。见 Wiki ADR-015。
+
+[PROGRESS]
+- 2026-12-19T10:30Z [TOOL] 切片 1a 验证：
+  - `:core:api` 6/6 测试通过；
+  - `lintDebug` 零问题（已补 LEANBACK_LAUNCHER、横幅、targetSdk 37、data_extraction_rules）；
+  - 三个 APK 构建成功；
+  - medium_phone（API 36，arm64）上启动正常，登录页渲染正确。
+  - 尚未提交。
+- 2026-12-19T10:40Z [TOOL] 真实 NAS 登录验收通过：首页各排正常显示，海报能加载出来，重启后登录状态仍在。`CinemaHome.upNext` 去掉了与继续观看重复的剧集，`:core:api` 现有 7 个测试全部通过。
+
+- 2026-12-19T10:55Z [TOOL] 切片 1b：
+  - 新增 Navigation 3 路由（首页 → 详情）、详情页（继续播放、季、剧集列表）、`PlayerActivity`（Media3 M3 组件）、画质切换、进度上报、出错后重新取地址；
+  - `:core:api` 14 个测试通过，Lint 零问题；
+  - 模拟器实测：原画从 115 读取并续播（63 秒 → 124 秒 → 154 秒），720P 转码由 NAS 核显完成（`gpu 1280x720 4000 kbps`），约 6.6 秒出首帧；切回原画后位置不变；首页进度同步更新。
+  - 尚未提交。
+
+[DISCOVERIES]
+- 2026-12-19T10:50Z [TOOL] 模拟器的 `c2.goldfish.h264.decoder` 不出首帧，或画面错位；换成软件解码后屏幕仍然不刷新（两张截图哈希相同，但只丢了 6 帧，位置照常推进）。画面效果只能在真机上验证。
+- 2026-12-19T10:45Z [TOOL] OkHttp 默认 10 秒读超时，短于服务端生成转码分片的等待上限（`SEGMENT_TIMEOUT` 50 秒），第一个分片会超时，Media3 重试后才能播。已把播放器的读超时改为 60 秒。
+- 2026-12-19T10:40Z [CODE] 服务端 `list_next_up` 用 `>= last_seq` 且未看完作条件，会包含正在看的那一集，所以 `/cinema/home` 的 next_up 与 continue_watching 会重复，网页影院同样如此。
+- 2026-12-19T10:20Z [TOOL] `android emulator create` 把 AVD 写进 `$ANDROID_USER_HOME/avd`，模拟器本体却只找 `ANDROID_AVD_HOME` 或 `~/.android/avd`。已在 `mise.toml` 设置 `ANDROID_AVD_HOME`。
+- 2026-12-19T09:30Z [TOOL] Compose 1.13 和 Coil 3.7 要求 compileSdk 37.1；cmdline-tools 24 起用 `android sdk install`，不再需要 `--licenses`。
