@@ -25,7 +25,12 @@
   - 模拟器实测：原画从 115 读取并续播（63 秒 → 124 秒 → 154 秒），720P 转码由 NAS 核显完成（`gpu 1280x720 4000 kbps`），约 6.6 秒出首帧；切回原画后位置不变；首页进度同步更新。
   - 尚未提交。
 
+- 2026-12-19T14:31Z [USER] 真机手动安装测试“基本没问题”，TV 未实测。1b 已提交为 c364cb5。
+- 2026-12-19T14:31Z [TOOL] 补上本地网络权限：清单声明 `ACCESS_LOCAL_NETWORK`，`MainActivity` 在 API ≥ 37 且未授权时申请。test、lint、assemble 均通过。Android 17 上的弹窗没有实测（没有 API 37 的模拟器或真机）。尚未提交。
+
 [DISCOVERIES]
+- 2026-12-19T14:31Z [TOOL] Android 17 的本地网络保护（developer.android.com/privacy-and-security/local-network-permission）：targetSdk ≥ 37 时局域网默认被拦截，TCP 连接表现为超时。外网和蜂窝网络不受影响。权限属于 NEARBY_DEVICES 组。
+- 2026-12-19T14:31Z [CODE] Meridian 转码分段写在 `<图片缓存>/transcode/<会话>/N.ts`。看过的分段只留最近 3 个，最多提前约 48 秒；空闲 1 分钟停 ffmpeg 并删文件；客户端发 DELETE 时、会话满 6 小时或被挤出时删整个目录；进程启动时清掉残留。不会持久缓存。
 - 2026-12-19T10:50Z [TOOL] 模拟器的 `c2.goldfish.h264.decoder` 不出首帧，或画面错位；换成软件解码后屏幕仍然不刷新（两张截图哈希相同，但只丢了 6 帧，位置照常推进）。画面效果只能在真机上验证。
 - 2026-12-19T10:45Z [TOOL] OkHttp 默认 10 秒读超时，短于服务端生成转码分片的等待上限（`SEGMENT_TIMEOUT` 50 秒），第一个分片会超时，Media3 重试后才能播。已把播放器的读超时改为 60 秒。
 - 2026-12-19T10:40Z [CODE] 服务端 `list_next_up` 用 `>= last_seq` 且未看完作条件，会包含正在看的那一集，所以 `/cinema/home` 的 next_up 与 continue_watching 会重复，网页影院同样如此。

@@ -27,7 +27,8 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 
 - Compose 1.13 和 Coil 3.7 要求 compileSdk 37.1，写法是 `compileSdk { version = release(37) { minorApiLevel = 1 } }`；
 - AGP 9 自带 Kotlin 支持，不要再加 `org.jetbrains.kotlin.android` 插件；
-- 版本统一写在 `gradle/libs.versions.toml`，升级前先查官方发布说明。
+- 版本统一写在 `gradle/libs.versions.toml`，升级前先查官方发布说明；
+- targetSdk 37 起，Android 17 设备默认拦截局域网连接（TCP 直接超时），所以清单声明了 `ACCESS_LOCAL_NETWORK`，`MainActivity` 冷启动时申请。不能删，也不能把 targetSdk 降回 36 来绕过。
 
 ## 接口约定
 

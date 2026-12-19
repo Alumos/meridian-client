@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- From Android 17, apps targeting 37 cannot reach LAN addresses without it. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <!-- The same APK runs on phones, tablets and TVs. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
