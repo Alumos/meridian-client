@@ -2,31 +2,44 @@ package app.meridian.client.ui.player
 
 import android.app.Application
 import android.content.Context
-import android.util.Log
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.util.EventLogger
+import androidx.media3.session.MediaSession
 import app.meridian.client.BuildConfig
 import app.meridian.client.SignedInScope
+import app.meridian.client.api.Episode
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.PlaybackSession
 import app.meridian.client.api.Tier
 import app.meridian.client.api.TranscodeOffer
 import app.meridian.client.api.TranscodeSession
+import app.meridian.client.api.languageName
+import app.meridian.client.ui.home.episodeLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,16 +56,36 @@ sealed interface Quality {
     data class Converted(val tier: Tier) : Quality
 }
 
+/** How the picture fills the screen before any pinch. */
+enum class FitMode(val label: String) {
+    /** All of the picture, with bars where the shapes differ. */
+    Fit("适应"),
+
+    /** The whole screen, stretched. */
+    Stretch("填充"),
+
+    /** The whole screen, cutting off what does not fit. */
+    Crop("裁切"),
+}
+
+/** An audio track by its place among the file's audio tracks, which a conversion maps to a stream. */
+data class AudioChoice(val ordinal: Int, val label: String)
+
+/** A subtitle track: `s:<id>` for the server's sidecars, `e:<n>` for the n-th one inside the file. */
+data class TextChoice(val key: String, val label: String)
+
 /**
- * Plays one file: the original through the signed `/play` address, or a conversion when a tier is
- * picked. Reports progress, and fetches a fresh address (or a new conversion) when the source
- * fails, resuming where it stopped.
+ * Plays a file, and the episodes after it: the original through the signed `/play` address, or a
+ * conversion when a tier is picked. Keeps the chosen audio, subtitles and speed across sources,
+ * reports progress, and fetches a fresh address (or a new conversion) when the source fails.
  */
 class PlayerViewModel(
     app: Application,
     private val signedIn: SignedInScope,
     private val appScope: CoroutineScope,
-    private val mediaFileId: String,
+    private var mediaFileId: String,
+    title: String,
+    subtitle: String?,
 ) : AndroidViewModel(app) {
 
     private val client = signedIn.client
@@ -71,6 +104,19 @@ class PlayerViewModel(
         .setSeekBackIncrementMs(SEEK_STEP_MS)
         .setSeekForwardIncrementMs(SEEK_STEP_MS)
         .build()
+        .apply {
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setPreferredTextLanguages("zh")
+                .build()
+        }
+
+    /** Lets the picture-in-picture window, headsets and the system show play and pause. */
+    private val mediaSession = MediaSession.Builder(app, player).build()
+
+    var title by mutableStateOf(title)
+        private set
+    var subtitle by mutableStateOf(subtitle)
+        private set
 
     var quality by mutableStateOf<Quality>(Quality.Original)
         private set
@@ -79,6 +125,48 @@ class PlayerViewModel(
     var playing by mutableStateOf(false)
         private set
     var switching by mutableStateOf(false)
+        private set
+
+    var audioChoices by mutableStateOf<List<AudioChoice>>(emptyList())
+        private set
+    var audioSelected by mutableStateOf<Int?>(null)
+        private set
+    var textChoices by mutableStateOf<List<TextChoice>>(emptyList())
+        private set
+
+    /** `null` while subtitles are off. */
+    var textSelected by mutableStateOf<String?>(null)
+        private set
+    var speed by mutableFloatStateOf(1f)
+        private set
+
+    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    var fitMode by mutableStateOf(FitMode.entries.getOrElse(prefs.getInt(KEY_FIT, 0)) { FitMode.Fit })
+        private set
+
+    /** How far subtitles sit above where the file puts them, as a fraction of the picture's height. */
+    var subtitleLift by mutableFloatStateOf(prefs.getFloat(KEY_LIFT, 0f).coerceIn(0f, MAX_LIFT))
+        private set
+
+    /** Subtitle lines on screen now. */
+    var cues by mutableStateOf<List<Cue>>(emptyList())
+        private set
+
+    /** Width over height of the picture, once known. */
+    var aspect by mutableStateOf<Float?>(null)
+        private set
+
+    /** The episode that follows, once the series has been looked up. */
+    var next by mutableStateOf<Episode?>(null)
+        private set
+
+    /** Where the intro ends, while it is playing. */
+    var introEnd by mutableStateOf<Long?>(null)
+        private set
+
+    /** The credits are rolling and an episode follows. */
+    var inCredits by mutableStateOf(false)
         private set
 
     /** A tier waiting for the viewer to agree to use the home's upload. */
@@ -98,6 +186,13 @@ class PlayerViewModel(
     private var confirmed = false
     private val recentRetries = ArrayDeque<Long>()
     private var reopening: Job? = null
+    private var loading: Job? = null
+
+    /** What the viewer picked; re-applied whenever a new source brings its own tracks. */
+    private var wantedAudio: Int? = null
+    private var wantedText: TextChoice? = null
+    private var wantsTextOff = false
+    private var tracksPending = false
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -106,7 +201,20 @@ class PlayerViewModel(
         }
 
         override fun onPlaybackStateChanged(state: Int) {
-            if (state == Player.STATE_ENDED) report()
+            if (state != Player.STATE_ENDED) return
+            if (next != null) playNext(finished = true) else report()
+        }
+
+        override fun onTracksChanged(tracks: Tracks) = readTracks(tracks)
+
+        override fun onCues(cueGroup: CueGroup) {
+            cues = spreadCues(cueGroup.cues)
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) = recover(error)
@@ -115,15 +223,22 @@ class PlayerViewModel(
     init {
         player.addListener(listener)
         if (BuildConfig.DEBUG) player.addAnalyticsListener(EventLogger())
-        viewModelScope.launch { open() }
+        loading = viewModelScope.launch { open() }
         viewModelScope.launch {
+            var sinceReport = 0L
             while (isActive) {
-                delay(PROGRESS_EVERY_MS)
-                if (player.isPlaying) report()
+                delay(TICK_MS)
+                updateSkip()
+                sinceReport += TICK_MS
+                if (sinceReport >= PROGRESS_EVERY_MS) {
+                    sinceReport = 0
+                    if (player.isPlaying) report()
+                }
             }
         }
     }
 
+    /** Loads the current file, keeping a converted tier when the new file offers it too. */
     private suspend fun open() {
         try {
             val fresh = client.playbackSession(mediaFileId)
@@ -131,7 +246,15 @@ class PlayerViewModel(
             offer = fresh.transcode
             tiers = fresh.transcode?.tiersFor(fresh.video).orEmpty()
             val start = if (fresh.isPlayed) 0 else fresh.resumePositionMs
-            playOriginal(fresh, start)
+            val keep = (quality as? Quality.Converted)?.tier?.takeIf { tier -> tiers.any { it.height == tier.height } }
+            if (keep != null && (offer?.confirm != true || confirmed)) {
+                startConversion(keep, start)
+            } else {
+                closeConversion()
+                quality = Quality.Original
+                playOriginal(fresh, start)
+            }
+            lookUpNext(fresh)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -139,21 +262,222 @@ class PlayerViewModel(
         }
     }
 
-    private fun playOriginal(source: PlaybackSession, startMs: Long) {
-        player.setMediaItem(MediaItem.fromUri(client.absolute(source.playUrl)), startMs)
-        player.prepare()
-        player.play()
+    private suspend fun lookUpNext(source: PlaybackSession) {
+        val episode = source.episodeId ?: return
+        next = try {
+            client.item(source.mediaItemId).episodeAfter(episode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
-    private fun playConverted(source: TranscodeSession, startMs: Long) {
+    private fun playOriginal(source: PlaybackSession, startMs: Long) =
+        play(client.absolute(source.playUrl), mimeType = null, startMs)
+
+    private fun playConverted(source: TranscodeSession, startMs: Long) =
+        play(client.absolute(source.playlistUrl), MimeTypes.APPLICATION_M3U8, startMs)
+
+    private fun play(uri: String, mimeType: String?, startMs: Long) {
+        val sidecars = session?.subtitles.orEmpty().map { sub ->
+            MediaItem.SubtitleConfiguration.Builder(client.absolute(sub.url).toUri())
+                .setId(SIDECAR + sub.id)
+                .setMimeType(MimeTypes.TEXT_VTT)
+                .setLanguage(sub.language)
+                .setLabel(sub.label)
+                .setSelectionFlags(if (sub.isDefault) C.SELECTION_FLAG_DEFAULT else 0)
+                .build()
+        }
         val item = MediaItem.Builder()
-            .setUri(client.absolute(source.playlistUrl))
-            .setMimeType(MimeTypes.APPLICATION_M3U8)
+            .setUri(uri)
+            .setMimeType(mimeType)
+            .setSubtitleConfigurations(sidecars)
             .build()
+        // Overrides point at the old source's track groups.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
+        tracksPending = true
         player.setMediaItem(item, startMs)
         player.prepare()
         player.play()
     }
+
+    // region Tracks
+
+    private fun readTracks(tracks: Tracks) {
+        if (tracks.groups.isEmpty()) return
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+        val choices = textChoices(text)
+
+        if (tracksPending) {
+            tracksPending = false
+            if (applyWanted(audio, text, choices)) return
+        }
+
+        val known = session?.audio.orEmpty()
+        audioChoices = when (quality) {
+            Quality.Original -> audio.mapIndexed { i, group ->
+                val label = known.takeIf { it.size == audio.size }?.get(i)?.label
+                    ?: group.getTrackFormat(0).describe("音轨 ${i + 1}")
+                AudioChoice(i, label)
+            }
+            is Quality.Converted -> known.mapIndexed { i, stream -> AudioChoice(i, stream.label) }
+        }
+        audioSelected = when (quality) {
+            Quality.Original -> audio.indexOfFirst { it.isSelected }.takeIf { it >= 0 }
+            is Quality.Converted ->
+                wantedAudio ?: known.indexOfFirst { it.isDefault }.coerceAtLeast(0).takeIf { known.isNotEmpty() }
+        }
+        textChoices = choices.map { it.first }
+        textSelected = choices.firstOrNull { it.second.isSelected }?.first?.key
+    }
+
+    private fun textChoices(groups: List<Tracks.Group>): List<Pair<TextChoice, Tracks.Group>> {
+        val sidecars = session?.subtitles.orEmpty()
+        var embedded = 0
+        return groups.map { group ->
+            val format = group.getTrackFormat(0)
+            val ids = "${group.mediaTrackGroup.id} ${format.id}"
+            val sidecar = sidecars.firstOrNull { (SIDECAR + it.id) in ids }
+            val choice = if (sidecar != null) {
+                TextChoice("s:${sidecar.id}", sidecar.label.ifBlank { languageName(sidecar.language) ?: "外挂字幕" })
+            } else {
+                embedded += 1
+                TextChoice("e:$embedded", format.describe("字幕 $embedded"))
+            }
+            choice to group
+        }
+    }
+
+    /** Puts back what the viewer picked on the previous source; `true` when it changed anything. */
+    private fun applyWanted(
+        audio: List<Tracks.Group>,
+        text: List<Tracks.Group>,
+        choices: List<Pair<TextChoice, Tracks.Group>>,
+    ): Boolean {
+        val params = player.trackSelectionParameters.buildUpon()
+        var changed = false
+        val ordinal = wantedAudio
+        if (quality == Quality.Original && ordinal != null && ordinal < audio.size && !audio[ordinal].isSelected) {
+            params.setOverrideForType(TrackSelectionOverride(audio[ordinal].mediaTrackGroup, 0))
+            changed = true
+        }
+        val wanted = wantedText
+        if (!wantsTextOff && wanted != null && text.isNotEmpty()) {
+            val match = choices.firstOrNull { it.first.key == wanted.key }
+                ?: choices.firstOrNull { it.first.label == wanted.label }
+            if (match != null && !match.second.isSelected) {
+                params.setOverrideForType(TrackSelectionOverride(match.second.mediaTrackGroup, 0))
+                changed = true
+            }
+        }
+        if (changed) player.trackSelectionParameters = params.build()
+        return changed
+    }
+
+    fun chooseAudio(ordinal: Int) {
+        if (ordinal == audioSelected || switching) return
+        wantedAudio = ordinal
+        when (val current = quality) {
+            Quality.Original -> {
+                val group = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.getOrNull(ordinal) ?: return
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                    .build()
+            }
+            is Quality.Converted -> convert(current.tier, player.currentPosition)
+        }
+    }
+
+    /** [key] `null` turns subtitles off. */
+    fun chooseText(key: String?) {
+        val builder = player.trackSelectionParameters.buildUpon()
+        if (key == null) {
+            wantsTextOff = true
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+            val (choice, group) = textChoices(groups).firstOrNull { it.first.key == key } ?: return
+            wantsTextOff = false
+            wantedText = choice
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+        }
+        player.trackSelectionParameters = builder.build()
+    }
+
+    fun chooseSpeed(value: Float) {
+        speed = value
+        player.setPlaybackSpeed(value)
+    }
+
+    fun chooseFit(mode: FitMode) {
+        fitMode = mode
+        prefs.edit { putInt(KEY_FIT, mode.ordinal) }
+    }
+
+    fun liftSubtitles(lift: Float) {
+        subtitleLift = lift.coerceIn(0f, MAX_LIFT)
+        prefs.edit { putFloat(KEY_LIFT, subtitleLift) }
+    }
+
+    // endregion
+
+    // region Skip and next
+
+    private fun updateSkip() {
+        val skip = session?.skip
+        val position = player.currentPosition
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        introEnd = skip?.introEnd(position)
+        inCredits = next != null && skip?.inCredits(position, duration) == true
+    }
+
+    fun skipIntro() {
+        introEnd?.let { player.seekTo(it) }
+    }
+
+    /**
+     * Moves on to the following episode in the same player. [finished] marks the one left as
+     * watched, as when it ended or its credits were skipped.
+     */
+    fun playNext(finished: Boolean = false) {
+        val episode = next ?: return
+        val file = episode.primaryFileId ?: return
+        moveTo(file, title, episodeLabel(episode.seasonNumber, episode.episodeNumber, episode.title), played = finished)
+    }
+
+    /** Another file picked while this player is open, for instance from the picture-in-picture window. */
+    fun play(file: String, title: String, subtitle: String?) {
+        if (file != mediaFileId) moveTo(file, title, subtitle, played = false)
+    }
+
+    private fun moveTo(file: String, title: String, subtitle: String?, played: Boolean) {
+        report(stopped = true, played = if (played) true else null)
+        loading?.cancel()
+        reopening?.cancel()
+        mediaFileId = file
+        this.title = title
+        this.subtitle = subtitle
+        next = null
+        introEnd = null
+        inCredits = false
+        failure = null
+        recentRetries.clear()
+        loading = viewModelScope.launch {
+            switching = true
+            try {
+                open()
+            } finally {
+                switching = false
+            }
+        }
+    }
+
+    // endregion
+
+    // region Quality
 
     fun choose(target: Quality) {
         if (target == quality || switching) return
@@ -188,8 +512,8 @@ class PlayerViewModel(
             try {
                 val fresh = client.playbackSession(mediaFileId)
                 session = fresh
-                playOriginal(fresh, positionMs)
                 quality = Quality.Original
+                playOriginal(fresh, positionMs)
                 closeConversion()
             } catch (e: CancellationException) {
                 throw e
@@ -224,12 +548,15 @@ class PlayerViewModel(
     }
 
     private suspend fun startConversion(tier: Tier, positionMs: Long) {
-        val started = client.transcode(mediaFileId, positionMs, tier.height, tier.defaultKbps, confirmed)
-        if (BuildConfig.DEBUG) Log.d(TAG, "transcode ${started.mode} ${started.width}x${started.height} ${started.videoKbps} kbps")
+        val audio = wantedAudio?.let { session?.audio?.getOrNull(it)?.streamIndex }
+        val started = client.transcode(mediaFileId, positionMs, tier.height, tier.defaultKbps, confirmed, audio)
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "transcode ${started.mode} ${started.width}x${started.height} ${started.videoKbps} kbps audio=$audio")
+        }
         val previous = conversion
         conversion = started
-        playConverted(started, positionMs)
         quality = Quality.Converted(tier)
+        playConverted(started, positionMs)
         previous?.let { old -> appScope.launch { client.closeTranscode(old.sessionId) } }
     }
 
@@ -238,6 +565,8 @@ class PlayerViewModel(
         conversion = null
         appScope.launch { client.closeTranscode(old.sessionId) }
     }
+
+    // endregion
 
     /**
      * A drive link expires or a CDN refuses a reconnect; a conversion ends when the server
@@ -280,14 +609,15 @@ class PlayerViewModel(
         }
     }
 
-    private fun report(stopped: Boolean = false) {
-        if (session == null) return
+    private fun report(stopped: Boolean = false, played: Boolean? = null) {
+        val current = session ?: return
+        val file = mediaFileId
         val position = player.currentPosition
-        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: session?.durationMs ?: 0
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: current.durationMs ?: 0
         val scope = if (stopped) appScope else viewModelScope
         scope.launch {
             try {
-                client.reportProgress(mediaFileId, position, duration, stopped)
+                client.reportProgress(file, position, duration, stopped, played)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -300,6 +630,7 @@ class PlayerViewModel(
         report(stopped = true)
         closeConversion()
         player.removeListener(listener)
+        mediaSession.release()
         player.release()
     }
 
@@ -308,10 +639,20 @@ class PlayerViewModel(
         else -> "连不上服务器：${e.message ?: e::class.simpleName}"
     }
 
+    private fun Format.describe(fallback: String): String =
+        label?.takeIf { it.isNotBlank() } ?: languageName(language) ?: fallback
+
     companion object {
         private const val TAG = "MeridianPlayer"
         val USER_AGENT = "Meridian-Android/${BuildConfig.VERSION_NAME}"
+        val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        const val MAX_LIFT = 0.3f
+        private const val PREFS = "player"
+        private const val KEY_FIT = "fit_mode"
+        private const val KEY_LIFT = "subtitle_lift"
+        private const val SIDECAR = "sidecar:"
         private const val SEEK_STEP_MS = 10_000L
+        private const val TICK_MS = 500L
         private const val PROGRESS_EVERY_MS = 10_000L
         private const val RETRY_WINDOW_MS = 60_000L
         private const val RETRY_DELAY_MS = 1_000L

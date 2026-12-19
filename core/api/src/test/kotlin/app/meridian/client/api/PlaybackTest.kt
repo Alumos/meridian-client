@@ -147,6 +147,68 @@ class PlaybackTest {
         assertThat(sent["last_client"]!!.jsonPrimitive.content).isEqualTo("android")
         assertThat(sent["stopped"]!!.jsonPrimitive.content).isEqualTo("true")
         assertThat(sent["position_ms"]!!.jsonPrimitive.content).isEqualTo("1234")
+        assertThat(sent).doesNotContainKey("is_played")
+    }
+
+    @Test
+    fun `moving on marks the episode played and a conversion can pick the audio`() = runTest {
+        val bodies = mutableListOf<JsonObject>()
+        val client = MeridianClient(
+            base,
+            MockEngine { request ->
+                bodies += Json.parseToJsonElement(String(request.body.toByteArray())).jsonObject
+                val data = if (request.method == HttpMethod.Put) """{"position_ms":1}"""
+                else """{"session_id":"t","playlist_url":"/p.m3u8"}"""
+                respond("""{"data":$data,"request_id":"r"}""", HttpStatusCode.OK, jsonHeaders)
+            },
+            token = "tok",
+        )
+        client.reportProgress("f1", 1, 2, stopped = true, played = true)
+        client.transcode("f1", 0, 720, 4000, confirmed = false, audioStreamIndex = 2)
+        client.transcode("f1", 0, 720, 4000, confirmed = false)
+        assertThat(bodies[0]["is_played"]!!.jsonPrimitive.content).isEqualTo("true")
+        assertThat(bodies[1]["audio_stream_index"]!!.jsonPrimitive.content).isEqualTo("2")
+        assertThat(bodies[2]).doesNotContainKey("audio_stream_index")
+    }
+
+    @Test
+    fun `session reads sidecar subtitles, skip markers and audio tracks`() {
+        val session = MeridianJson.decodeFromString<PlaybackSession>(
+            """{"media_file_id":"f","media_item_id":"i","episode_id":"e","play_url":"/play/t/x.mkv",
+            "streams":[{"stream_index":2,"stream_type":"audio","codec_name":"flac","language":"jpn","channels":2},
+              {"stream_index":0,"stream_type":"video","codec_name":"h264"},
+              {"stream_index":1,"stream_type":"audio","codec_name":"aac","title":"导演评论","channels":6}],
+            "subtitles":[{"id":"s1","label":"简体中文","language":"chi","format":"ass","is_default":true,
+              "url":"/play/t/subtitles/s1.vtt"}],
+            "skip":{"intro_start_ms":60000,"intro_end_ms":150000,"credits_start_ms":null,"credits_from_end_ms":90000}}""",
+        )
+        assertThat(session.subtitles.single().isDefault).isTrue()
+        assertThat(session.audio.map { it.streamIndex }).containsExactly(1, 2).inOrder()
+        assertThat(session.audio.map { it.label }).containsExactly("导演评论 · AAC · 5.1", "日语 · FLAC · 立体声").inOrder()
+        assertThat(MediaStream(3, "audio").label).isEqualTo("音轨 3")
+
+        val skip = session.skip!!
+        assertThat(skip.introEnd(59_000)).isNull()
+        assertThat(skip.introEnd(60_000)).isEqualTo(150_000)
+        assertThat(skip.introEnd(149_500)).isNull()
+        assertThat(skip.inCredits(1_400_000, durationMs = 1_500_000)).isFalse()
+        assertThat(skip.inCredits(1_410_000, durationMs = 1_500_000)).isTrue()
+        assertThat(skip.inCredits(1_410_000, durationMs = null)).isFalse()
+    }
+
+    @Test
+    fun `next episode crosses seasons, skips missing files and keeps specials apart`() {
+        val show = series(
+            episode(1, 1), episode(1, 2), episode(1, 3, file = null), episode(1, 4),
+            episode(2, 1), episode(0, 1), episode(0, 2),
+        )
+        assertThat(show.episodeAfter("e11")?.id).isEqualTo("e12")
+        assertThat(show.episodeAfter("e12")?.id).isEqualTo("e14")
+        assertThat(show.episodeAfter("e14")?.id).isEqualTo("e21")
+        assertThat(show.episodeAfter("e21")).isNull()
+        assertThat(show.episodeAfter("e01")?.id).isEqualTo("e02")
+        assertThat(show.episodeAfter("e02")).isNull()
+        assertThat(show.episodeAfter(null)).isNull()
     }
 
     @Test

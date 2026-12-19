@@ -51,6 +51,15 @@ data class ItemDetail(
             ?: ordered.first()
         return PlayTarget(episode.primaryFileId!!, episode, if (episode.isPlayed) 0 else episode.positionMs)
     }
+
+    /** The playable episode after [episodeId], across seasons; specials only follow specials. */
+    fun episodeAfter(episodeId: String?): Episode? {
+        val ordered = episodes.filter { it.primaryFileId != null }
+            .sortedWith(compareBy({ it.seasonNumber == 0 }, { it.seasonNumber }, { it.episodeNumber }))
+        val current = ordered.indexOfFirst { it.id == episodeId }
+        if (current < 0) return null
+        return ordered.getOrNull(current + 1)?.takeIf { it.seasonNumber != 0 || ordered[current].seasonNumber == 0 }
+    }
 }
 
 /** A file to play, with the episode it belongs to and where to resume. */
@@ -134,7 +143,36 @@ data class MediaStream(
     val frameRate: Double? = null,
     val channels: Int? = null,
     val isDefault: Boolean = false,
+) {
+    /** `日语 · AAC · 5.1`, or the track's own title when it has one. */
+    val label: String
+        get() = listOfNotNull(
+            title?.takeIf { it.isNotBlank() } ?: languageName(language),
+            codecName.uppercase().takeIf { it.isNotBlank() },
+            channels?.let(::channelLayout),
+        ).joinToString(" · ").ifEmpty { "音轨 $streamIndex" }
+}
+
+private val LANGUAGES = mapOf(
+    "zh" to "中文", "chi" to "中文", "zho" to "中文", "cmn" to "普通话", "yue" to "粤语",
+    "ja" to "日语", "jpn" to "日语", "en" to "英语", "eng" to "英语",
+    "ko" to "韩语", "kor" to "韩语", "fr" to "法语", "fre" to "法语", "fra" to "法语",
+    "de" to "德语", "ger" to "德语", "deu" to "德语", "es" to "西班牙语", "spa" to "西班牙语",
+    "ru" to "俄语", "rus" to "俄语", "th" to "泰语", "tha" to "泰语",
 )
+
+fun languageName(code: String?): String? {
+    val key = code?.lowercase()?.substringBefore('-')?.takeIf { it.isNotBlank() && it != "und" } ?: return null
+    return LANGUAGES[key] ?: key
+}
+
+private fun channelLayout(channels: Int): String = when (channels) {
+    1 -> "单声道"
+    2 -> "立体声"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> "${channels} 声道"
+}
 
 @Serializable
 data class Progress(

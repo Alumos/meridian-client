@@ -2,6 +2,10 @@
 
 Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服务端在独立的私有仓库 `../Meridian`，客户端只通过它的 REST 接口工作。
 
+## 公开仓库
+
+- 本仓库在 GitHub 公开（`Alumos/meridian-client`，Apache-2.0）。代码、测试和文档只用示例地址（`192.168.1.2:8080`、`nas.example.com`），不写真实内网 IP、账号、令牌，也不写私有 Meridian 仓库的内部实现细节。
+
 ## 模块
 
 - `:core:api`：纯 Kotlin（JVM）模块，Ktor 客户端和接口模型，不依赖 Android，以后可以改成 KMP 给 iPhone 用；
@@ -50,6 +54,13 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 - **进度**：播放中每 10 秒上报一次，暂停和播完时各报一次，退出时带 `stopped=true`（`last_client = "android"`）；
 - **Lint**：Media3 的 Compose UI 和 OkHttp 数据源标记为 `UnstableApi`，在 `app/lint.xml` 里统一启用，不在调用处逐个加注解；
 - **调试**：debug 版会挂 `EventLogger`，用 `adb logcat -s EventLogger MeridianPlayer` 查看。
+- **音轨与字幕**：内嵌轨道由 ExoPlayer 读取，会话返回的外挂字幕（服务端统一转成 WebVTT）作为 `SubtitleConfiguration` 挂上去。选择记在 ViewModel 里，按 `s:<id>`/`e:<序号>` 匹配，换集或换画质后重新应用；转码时换音轨要带 `audio_stream_index` 重新转码。
+- **字幕渲染**：`ContentFrame` 不画字幕，所以上面叠一层 media3-ui 的 `SubtitleView`。系统没开字幕样式时用白字黑描边、透明底，开了才跟随系统；`setUserDefaultStyle()` 在关闭状态下会给出黑底框。
+- **ASS 叠字**：Media3 的 SSA 解析器忽略 `MarginV`，双语字幕会落在同一个位置。`CueLayout.spreadCues` 把同一位置的多行错开；`liftCues` 按用户设置整体上移。两者都有单元测试。
+- **画面缩放**：`ContentFrame` 默认用 SurfaceView，`graphicsLayer` 的变换对它无效，所以缩放和平移靠给它一个更大的、偏移过的布局框（`PictureLayout.pictureFrame`），字幕层跟着画面的可见区域走。
+- **面板**：画质、字幕、倍速、画面在右侧滑出的面板里选。横屏下的 `ModalBottomSheet` 只能开到半高，还会把状态栏带出来，不要换回去。
+- **画中画**：`PlayerActivity` 是 `singleTask`，新的播放请求走 `onNewIntent`。播放中自动进小窗（Android 12 以上用 `setAutoEnterEnabled`，更早用 `onUserLeaveHint`），小窗的播放控制来自 MediaSession；小窗关闭时 finish。Lint 要求 `setAutoEnterEnabled`/`setSourceRectHint` 直接调用，不能包在变量里。
+- **偏好**：画面模式和字幕高度存在 SharedPreferences `player`（`fit_mode`、`subtitle_lift`）。
 
 **模拟器的限制**：模拟器的硬件 H.264 解码器（`c2.goldfish.h264.decoder`）经常不出首帧，或把画面画到错误的位置；换成软件解码器，屏幕也不刷新（只丢了几帧、位置照常推进，屏幕截图却一直是同一帧）。所以模拟器只能用来验证网络、续播、切换画质和界面，画面效果必须在真机上确认。
 

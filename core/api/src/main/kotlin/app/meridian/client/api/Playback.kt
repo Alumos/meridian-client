@@ -15,12 +15,53 @@ data class PlaybackSession(
     val deliveryMode: String = "",
     val durationMs: Long? = null,
     val streams: List<MediaStream> = emptyList(),
+    /** Sidecar subtitles, served as WebVTT under the signed address. */
+    val subtitles: List<SessionSubtitle> = emptyList(),
+    val skip: SkipMarkers? = null,
     val resumePositionMs: Long = 0,
     val isPlayed: Boolean = false,
     /** `null` when the server cannot convert this file. */
     val transcode: TranscodeOffer? = null,
 ) {
     val video: MediaStream? get() = streams.firstOrNull { it.streamType == "video" }
+
+    /** Audio tracks in file order; a conversion picks one by [MediaStream.streamIndex]. */
+    val audio: List<MediaStream> get() = streams.filter { it.streamType == "audio" }.sortedBy { it.streamIndex }
+}
+
+@Serializable
+data class SessionSubtitle(
+    val id: String,
+    val label: String = "",
+    val language: String? = null,
+    val format: String = "",
+    val isDefault: Boolean = false,
+    /** Relative and signed; always WebVTT whatever [format] the file has. */
+    val url: String,
+)
+
+/** Where the intro and the credits are, when the server knows. */
+@Serializable
+data class SkipMarkers(
+    val introStartMs: Long? = null,
+    val introEndMs: Long? = null,
+    val creditsStartMs: Long? = null,
+    /** Credits length counted back from the end, for players that know the duration. */
+    val creditsFromEndMs: Long? = null,
+) {
+    /** End of the intro while [positionMs] is inside it with more than a second to go. */
+    fun introEnd(positionMs: Long): Long? {
+        val start = introStartMs ?: return null
+        val end = introEndMs ?: return null
+        return end.takeIf { positionMs >= start && positionMs < end - 1_000 }
+    }
+
+    fun inCredits(positionMs: Long, durationMs: Long?): Boolean {
+        val start = creditsStartMs
+            ?: durationMs?.takeIf { it > 0 }?.let { d -> creditsFromEndMs?.let { d - it } }
+            ?: return false
+        return positionMs >= start
+    }
 }
 
 @Serializable
@@ -80,4 +121,6 @@ internal data class ProgressReport(
     val durationMs: Long,
     val stopped: Boolean,
     val lastClient: String,
+    /** Left out so the server decides; `true` when the viewer moved on to the next episode. */
+    val isPlayed: Boolean? = null,
 )

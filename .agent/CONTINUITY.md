@@ -5,7 +5,7 @@
   - 1a 骨架、登录、首页（完成，真实登录验收通过）；
   - 1b 详情和剧集、Media3 原画播放、调用 `/playback/{id}/transcode` 切换画质、进度上报与续播、CDN 拒绝时重新取链接（完成，画面效果待真机验收）；
   - 1c 电视界面（Compose for TV、方向键焦点）；
-  - v2 libmpv、字幕、弹幕、跳过片头片尾、多音轨。
+  - v2 libmpv、弹幕（字幕、跳过片头片尾、多音轨已在 2026-12-19T15:35Z 提前做掉）。
 
 [DECISIONS]
 - 2026-12-19T08:45Z [USER] 独立仓库；Android 原生，一个 APK 覆盖手机、平板和电视；Material 3 Expressive；arm64-v8a 和 armeabi-v7a 两个包；参考 CineIsle 的播放器思路，不基于它改造；在 Mac 上原生构建。是否支持 iPhone：UNCONFIRMED。见 Wiki ADR-015。
@@ -27,8 +27,16 @@
 
 - 2026-12-19T14:31Z [USER] 真机手动安装测试“基本没问题”，TV 未实测。1b 已提交为 c364cb5。
 - 2026-12-19T14:31Z [TOOL] 补上本地网络权限：清单声明 `ACCESS_LOCAL_NETWORK`，`MainActivity` 在 API ≥ 37 且未授权时申请。test、lint、assemble 均通过。Android 17 上的弹窗没有实测（没有 API 37 的模拟器或真机）。尚未提交。
+- 2026-12-19T14:45Z [USER] 仓库改为公开，许可证 Apache-2.0。推送前改写了历史，把测试里的真实 NAS IP 换成示例地址；作者邮箱和 .agent 按用户选择保留。已推送到 github.com/Alumos/meridian-client（main：0803b79、dadb9b0、d09bfa9）。下一步先做手机端，TV（1c）放后面。
+- 2026-12-19T15:35Z [TOOL] 播放体验：
+  - 新增音轨、字幕、倍速面板；自动下一集；跳过片头；片尾直接下一集；画中画和 MediaSession；双指缩放和平移，以及适应、填充、裁切三种模式；字幕位置可调。
+  - 测试和 Lint 均通过（25 个测试）。
+  - 模拟器上验证了：切换字幕、1.5 倍速、下一集保留字幕选择、裁切模式、字幕上移、进出和关闭画中画。
+  - 双指缩放 adb 模拟不了，没有验证；真机效果也还没验证。尚未提交。
 
 [DISCOVERIES]
+- 2026-12-19T15:35Z [TOOL] Media3 1.11 的 SSA 解析器忽略 `MarginV`：双语字幕的两行都落在 `line=0.95`，叠在一起。另外，`SubtitleView.setUserDefaultStyle()` 在系统字幕关闭时会画出黑底框。
+- 2026-12-19T15:35Z [TOOL] 模拟器上画中画浮层几秒后自动隐藏，所以用 adb 测试时要在同一条命令里先点开浮层、再点展开按钮。
 - 2026-12-19T14:31Z [TOOL] Android 17 的本地网络保护（developer.android.com/privacy-and-security/local-network-permission）：targetSdk ≥ 37 时局域网默认被拦截，TCP 连接表现为超时。外网和蜂窝网络不受影响。权限属于 NEARBY_DEVICES 组。
 - 2026-12-19T14:31Z [CODE] Meridian 转码分段写在 `<图片缓存>/transcode/<会话>/N.ts`。看过的分段只留最近 3 个，最多提前约 48 秒；空闲 1 分钟停 ffmpeg 并删文件；客户端发 DELETE 时、会话满 6 小时或被挤出时删整个目录；进程启动时清掉残留。不会持久缓存。
 - 2026-12-19T10:50Z [TOOL] 模拟器的 `c2.goldfish.h264.decoder` 不出首帧，或画面错位；换成软件解码后屏幕仍然不刷新（两张截图哈希相同，但只丢了 6 帧，位置照常推进）。画面效果只能在真机上验证。

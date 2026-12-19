@@ -84,10 +84,19 @@ class MeridianClient(
         height: Int,
         videoKbps: Int,
         confirmed: Boolean,
+        audioStreamIndex: Int? = null,
     ): TranscodeSession = unwrap(
         http.post("api/v1/playback/$mediaFileId/transcode") {
             contentType(ContentType.Application.Json)
-            setBody(TranscodeRequest(startMs.coerceAtLeast(0), height, videoKbps, confirmed = confirmed))
+            setBody(
+                TranscodeRequest(
+                    startMs.coerceAtLeast(0),
+                    height,
+                    videoKbps,
+                    audioStreamIndex = audioStreamIndex,
+                    confirmed = confirmed,
+                ),
+            )
         },
     )
 
@@ -103,11 +112,26 @@ class MeridianClient(
     }
 
     /** Saves the position; [stopped] tells the server the stream no longer counts against the drive. */
-    suspend fun reportProgress(mediaFileId: String, positionMs: Long, durationMs: Long, stopped: Boolean = false) {
+    suspend fun reportProgress(
+        mediaFileId: String,
+        positionMs: Long,
+        durationMs: Long,
+        stopped: Boolean = false,
+        played: Boolean? = null,
+    ) {
         unwrap<kotlinx.serialization.json.JsonElement>(
             http.put("api/v1/playback/progress") {
                 contentType(ContentType.Application.Json)
-                setBody(ProgressReport(mediaFileId, positionMs.coerceAtLeast(0), durationMs.coerceAtLeast(0), stopped, CLIENT_NAME))
+                setBody(
+                    ProgressReport(
+                        mediaFileId,
+                        positionMs.coerceAtLeast(0),
+                        durationMs.coerceAtLeast(0),
+                        stopped,
+                        CLIENT_NAME,
+                        played,
+                    ),
+                )
             },
         )
     }
