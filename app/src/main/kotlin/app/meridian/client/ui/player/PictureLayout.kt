@@ -14,9 +14,9 @@ internal data class Frame(val left: Float, val top: Float, val width: Float, val
 }
 
 /**
- * Where the picture goes: sized by [mode], enlarged by [zoom] around the centre and moved by
+ * Where the picture goes: sized by [mode], scaled by [zoom] around the centre and moved by
  * [panX], [panY], which are held back so that an enlarged picture never uncovers the screen's
- * edge. `null` before the screen is measured; the whole screen until the picture's
+ * edge; a picture smaller than the screen stays in the middle. `null` before the screen is measured; the whole screen until the picture's
  * [aspect] is known.
  */
 internal fun pictureFrame(
@@ -46,4 +46,5 @@ internal fun pictureFrame(
 /** How far a picture of [size] may move each way before its edge comes into view. */
 private fun slack(size: Float, screen: Float) = ((size - screen) / 2).coerceAtLeast(0f)
 
+internal const val MIN_ZOOM = 0.5f
 internal const val MAX_ZOOM = 4f

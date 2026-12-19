@@ -41,4 +41,10 @@ class PictureLayoutTest {
         assertThat(pictureFrame(0f, 0f, film, FitMode.Fit)).isNull()
         assertThat(pictureFrame(w, h, null, FitMode.Crop)).isEqualTo(Frame(0f, 0f, w, h))
     }
+
+    @Test
+    fun `a shrunk picture stays in the middle`() {
+        val shrunk = pictureFrame(w, h, film, FitMode.Fit, zoom = MIN_ZOOM, panX = 300f, panY = 300f)!!
+        assertThat(shrunk).isEqualTo(Frame(720f, 270f, 960f, 540f))
+    }
 }

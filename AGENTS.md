@@ -56,11 +56,21 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 - **调试**：debug 版会挂 `EventLogger`，用 `adb logcat -s EventLogger MeridianPlayer` 查看。
 - **音轨与字幕**：内嵌轨道由 ExoPlayer 读取，会话返回的外挂字幕（服务端统一转成 WebVTT）作为 `SubtitleConfiguration` 挂上去。选择记在 ViewModel 里，按 `s:<id>`/`e:<序号>` 匹配，换集或换画质后重新应用；转码时换音轨要带 `audio_stream_index` 重新转码。
 - **字幕渲染**：`ContentFrame` 不画字幕，所以上面叠一层 media3-ui 的 `SubtitleView`。系统没开字幕样式时用白字黑描边、透明底，开了才跟随系统；`setUserDefaultStyle()` 在关闭状态下会给出黑底框。
-- **ASS 叠字**：Media3 的 SSA 解析器忽略 `MarginV`，双语字幕会落在同一个位置。`CueLayout.spreadCues` 把同一位置的多行错开；`liftCues` 按用户设置整体上移。两者都有单元测试。
-- **画面缩放**：`ContentFrame` 默认用 SurfaceView，`graphicsLayer` 的变换对它无效，所以缩放和平移靠给它一个更大的、偏移过的布局框（`PictureLayout.pictureFrame`），字幕层跟着画面的可见区域走。
-- **面板**：画质、字幕、倍速、画面在右侧滑出的面板里选。横屏下的 `ModalBottomSheet` 只能开到半高，还会把状态栏带出来，不要换回去。
+- **字幕排版**（`CueLayout.arrangeCues`，有单元测试）：
+  - 只调整对白，即画面下半部分的行和没有指定位置的行；上半部分的特效字、歌词不动。
+  - Media3 的 SSA 解析器忽略 `MarginV`，双语字幕会落在同一个位置。同一位置的几行按字号从大到小错开：最大的一行是主行，其余是副行，分别按「大小」和「副字幕大小」缩放。
+  - 平移和堆叠按字符估算行宽（中日文按 1 个字宽，其他字符约 0.58 个字宽），由此算出折行后的高度。左右平移时长句移到贴边就停：SubtitleView 遇到越界的字幕框会把它收窄、折成多行，然后叠到上面的行上。
+- **副字幕**：输入统一是 `TimedLines`（一组带时间的字幕行），客户端以后做 AI 翻译也从这里取原文、往这里放译文。
+  - 外挂字幕和服务端的 AI 字幕轨：整份 VTT 下载下来解析。
+  - 内封字幕：ExoPlayer 同一时间只能选一条字幕轨，所以用 `TextTap` 包住解封装器工厂，旁听所有内封字幕轨已经解析好的数据（`application/x-media3-cues`，按 `Format.id` 区分），比播放进度最多提前一个缓冲区的长度。不要把它换回直接用 `DefaultExtractorsFactory`。
+  - 副字幕放在底部对白的上方；换集后按名称重新匹配。
+- **弹幕**（`DanmakuField` 负责排车道，`DanmakuLayer` 负责绘制）：
+  - 规则和网页端一致：两分钟一个窗口，剩 20 秒时预取下一个窗口；`busy` 时 30 秒后重试，`unmatched`/`disabled` 时停止请求；拖动后重新铺满屏幕。
+  - 整层统一设置透明度，描边和填充都按不透明画。填充那一遍必须显式传 `drawStyle = Fill`：`TextLayoutResult` 会记住上一次的描边设置，不传的话字会变成空心。
+- **画面缩放**：`ContentFrame` 默认用 SurfaceView，`graphicsLayer` 的变换对它无效，所以缩放和平移改成给它一个放大或缩小、带偏移的布局框（`PictureLayout.pictureFrame`，0.5 到 4 倍，缩小后居中）。字幕和弹幕跟着画面的可见区域走。
+- **面板**：画质、字幕、倍速、画面、弹幕都在右侧滑出的面板里选。横屏下的 `ModalBottomSheet` 只能开到半高，还会把状态栏带出来，不要换回去。
 - **画中画**：`PlayerActivity` 是 `singleTask`，新的播放请求走 `onNewIntent`。播放中自动进小窗（Android 12 以上用 `setAutoEnterEnabled`，更早用 `onUserLeaveHint`），小窗的播放控制来自 MediaSession；小窗关闭时 finish。Lint 要求 `setAutoEnterEnabled`/`setSourceRectHint` 直接调用，不能包在变量里。
-- **偏好**：画面模式和字幕高度存在 SharedPreferences `player`（`fit_mode`、`subtitle_lift`）。
+- **偏好**：画面模式、字幕样式（`subtitle_scale`、`subtitle_secondary_scale`、`subtitle_lift`、`subtitle_shift`）和弹幕设置（`danmaku_*`）都存在 SharedPreferences `player` 里。
 
 **模拟器的限制**：模拟器的硬件 H.264 解码器（`c2.goldfish.h264.decoder`）经常不出首帧，或把画面画到错误的位置；换成软件解码器，屏幕也不刷新（只丢了几帧、位置照常推进，屏幕截图却一直是同一帧）。所以模拟器只能用来验证网络、续播、切换画质和界面，画面效果必须在真机上确认。
 

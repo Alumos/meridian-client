@@ -217,4 +217,30 @@ class PlaybackTest {
         assertThat(client.absolute("/play/abc/x.mkv")).isEqualTo("$base/play/abc/x.mkv")
         assertThat(client.absolute("https://cdn/x")).isEqualTo("https://cdn/x")
     }
+
+    @Test
+    fun `danmaku asks for the window at a position and reads its comments`() = runTest {
+        var query: String? = null
+        val window = MeridianClient(
+            base,
+            MockEngine { request ->
+                query = request.url.parameters["start_ms"]
+                respond(
+                    """{"data":{"status":"ready","start_ms":120000,"end_ms":240000,"sources":["bilibili"],
+                    "comments":[{"time_ms":121000,"mode":5,"color":16711680,"text":"上"},
+                    {"time_ms":122000,"mode":1,"color":16777215,"text":"过"}]},"request_id":"r"}""",
+                    HttpStatusCode.OK,
+                    jsonHeaders,
+                )
+            },
+            token = "tok",
+        ).danmaku("f1", 130_000)
+        assertThat(query).isEqualTo("130000")
+        assertThat(window.ready).isTrue()
+        assertThat(window.comments.map { it.placement })
+            .containsExactly(DanmakuPlacement.Top, DanmakuPlacement.Scroll).inOrder()
+        assertThat(window.comments[0].color).isEqualTo(0xFF0000)
+        assertThat(DanmakuWindow("unmatched").final).isTrue()
+        assertThat(DanmakuWindow("busy").final).isFalse()
+    }
 }

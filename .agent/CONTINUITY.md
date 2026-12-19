@@ -33,8 +33,17 @@
   - 测试和 Lint 均通过（25 个测试）。
   - 模拟器上验证了：切换字幕、1.5 倍速、下一集保留字幕选择、裁切模式、字幕上移、进出和关闭画中画。
   - 双指缩放 adb 模拟不了，没有验证；真机效果也还没验证。尚未提交。
+- 2026-12-20T00:25Z [USER] 新需求：画面可以缩小；字幕可以左右移动和调大小；主副字幕两种情况都要支持（双语轨里的两行，以及再选一条副字幕轨）；这一轮同时接入弹幕，弹幕设置全部可以自定义。下一轮做客户端 AI 字幕翻译，外挂和内封字幕都要支持。
+- 2026-12-20T00:25Z [TOOL] 以上需求已实现：
+  - 缩放下限改为 0.5 倍；新增 `arrangeCues`（主副行分开缩放、估算折行、贴边停止）。
+  - 副字幕轨：外挂和 AI 字幕下载整份 VTT，内封字幕由 `TextTap` 旁听。
+  - 弹幕：`DanmakuField` 和 `DanmakuLayer`，加上设置面板。
+  - 单元测试和 Lint 通过。模拟器上验证了弹幕、设置保存、内封副字幕、双语加副字幕的堆叠、长句贴边。
+  - 双指缩小 adb 模拟不了，没有验证。尚未提交。
 
 [DISCOVERIES]
+- 2026-12-20T00:25Z [TOOL] Compose 的 `drawText(TextLayoutResult)` 在 `drawStyle` 传 null 时会沿用上一次的设置。先描边再填充时，填充那一遍必须显式传 `Fill`，否则字是空心的（用户在模拟器上发现）。
+- 2026-12-20T00:25Z [TOOL] Media3 1.11 的 `DefaultMediaSourceFactory` 会调用自定义 ExtractorsFactory 的 `experimentalSetTextTrackTranscodingEnabled`/`setSubtitleParserFactory`；字幕在具体的解封装器内部解析，所以外层包装收到的是 `application/x-media3-cues` 样本，可以用 `CueDecoder` 解码。
 - 2026-12-19T15:35Z [TOOL] Media3 1.11 的 SSA 解析器忽略 `MarginV`：双语字幕的两行都落在 `line=0.95`，叠在一起。另外，`SubtitleView.setUserDefaultStyle()` 在系统字幕关闭时会画出黑底框。
 - 2026-12-19T15:35Z [TOOL] 模拟器上画中画浮层几秒后自动隐藏，所以用 adb 测试时要在同一条命令里先点开浮层、再点展开按钮。
 - 2026-12-19T14:31Z [TOOL] Android 17 的本地网络保护（developer.android.com/privacy-and-security/local-network-permission）：targetSdk ≥ 37 时局域网默认被拦截，TCP 连接表现为超时。外网和蜂窝网络不受影响。权限属于 NEARBY_DEVICES 组。

@@ -8,6 +8,7 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
@@ -135,6 +136,14 @@ class MeridianClient(
             },
         )
     }
+
+    /** Comments of the window of the track holding [positionMs]. */
+    suspend fun danmaku(mediaFileId: String, positionMs: Long): DanmakuWindow =
+        unwrap(
+            http.get("api/v1/playback/$mediaFileId/danmaku") {
+                parameter("start_ms", positionMs.coerceAtLeast(0))
+            },
+        )
 
     /** Turns a server-relative path (`/play/...`) into a full address. */
     fun absolute(path: String): String =

@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
@@ -29,9 +30,12 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.util.EventLogger
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import app.meridian.client.BuildConfig
 import app.meridian.client.SignedInScope
+import app.meridian.client.api.DanmakuComment
+import app.meridian.client.api.DanmakuWindow
 import app.meridian.client.api.Episode
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.PlaybackSession
@@ -41,11 +45,15 @@ import app.meridian.client.api.TranscodeSession
 import app.meridian.client.api.languageName
 import app.meridian.client.ui.home.episodeLabel
 import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 
 /** A decoder that fails to start (common on TVs) gives way to the next one the system offers. */
 private fun renderers(context: Context) = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
@@ -90,10 +98,14 @@ class PlayerViewModel(
 
     private val client = signedIn.client
 
+    /** Every subtitle track inside the file, as the player reads it. */
+    private val textTap = TextTap()
+
     val player: ExoPlayer = ExoPlayer.Builder(app, renderers(app))
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(
                 OkHttpDataSource.Factory(signedIn.playerHttp).setUserAgent(USER_AGENT),
+                textTap.wrap(DefaultExtractorsFactory()),
             ),
         )
         .setAudioAttributes(
@@ -145,12 +157,30 @@ class PlayerViewModel(
     var fitMode by mutableStateOf(FitMode.entries.getOrElse(prefs.getInt(KEY_FIT, 0)) { FitMode.Fit })
         private set
 
-    /** How far subtitles sit above where the file puts them, as a fraction of the picture's height. */
-    var subtitleLift by mutableFloatStateOf(prefs.getFloat(KEY_LIFT, 0f).coerceIn(0f, MAX_LIFT))
+    var subtitleStyle by mutableStateOf(readSubtitleStyle())
         private set
 
-    /** Subtitle lines on screen now. */
+    /** Subtitle lines on screen now, as the player gives them. */
     var cues by mutableStateOf<List<Cue>>(emptyList())
+        private set
+
+    /** The second subtitle track, `null` while off; a [TextChoice.key]. */
+    var secondarySelected by mutableStateOf<String?>(null)
+        private set
+
+    /** Lines of the second track on screen now. */
+    var secondaryText by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    var danmakuSettings by mutableStateOf(readDanmakuSettings())
+        private set
+
+    /** What the server last said about this file's comments: `ready`, `unmatched`, `disabled`… */
+    var danmakuStatus by mutableStateOf<String?>(null)
+        private set
+
+    /** Start of the window that came in last: comments the screen should already show. */
+    var danmakuArrived by mutableLongStateOf(-1L)
         private set
 
     /** Width over height of the picture, once known. */
@@ -194,6 +224,18 @@ class PlayerViewModel(
     private var wantsTextOff = false
     private var tracksPending = false
 
+    private var wantedSecondary: TextChoice? = null
+    private var secondaryPending = false
+    private var secondaryLines: TimedLines? = null
+    private var secondaryLoad: Job? = null
+
+    /** Keys of the file's own subtitle tracks to their [Format.id], which [textTap] goes by. */
+    private var embeddedIds = emptyMap<String, String>()
+
+    private val danmakuWindows = HashMap<Long, List<DanmakuComment>>()
+    private val danmakuPending = HashSet<Long>()
+    private var danmakuStopped = false
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playing = isPlaying
@@ -208,7 +250,7 @@ class PlayerViewModel(
         override fun onTracksChanged(tracks: Tracks) = readTracks(tracks)
 
         override fun onCues(cueGroup: CueGroup) {
-            cues = spreadCues(cueGroup.cues)
+            cues = cueGroup.cues
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -229,11 +271,19 @@ class PlayerViewModel(
             while (isActive) {
                 delay(TICK_MS)
                 updateSkip()
+                loadDanmaku(player.currentPosition)
                 sinceReport += TICK_MS
                 if (sinceReport >= PROGRESS_EVERY_MS) {
                     sinceReport = 0
                     if (player.isPlaying) report()
                 }
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(SUBTITLE_TICK_MS)
+                val now = secondaryLines?.at(player.currentPosition).orEmpty()
+                if (now != secondaryText) secondaryText = now
             }
         }
     }
@@ -331,6 +381,17 @@ class PlayerViewModel(
         }
         textChoices = choices.map { it.first }
         textSelected = choices.firstOrNull { it.second.isSelected }?.first?.key
+        embeddedIds = choices
+            .filter { it.first.key.startsWith(EMBEDDED) }
+            .mapNotNull { (choice, group) -> group.getTrackFormat(0).id?.let { choice.key to it } }
+            .toMap()
+
+        if (secondaryPending) {
+            secondaryPending = false
+            val wanted = wantedSecondary
+            val match = wanted?.let { w -> textChoices.firstOrNull { it.key == w.key } ?: textChoices.firstOrNull { it.label == w.label } }
+            if (match != null) attachSecondary(match) else dropSecondary()
+        }
     }
 
     private fun textChoices(groups: List<Tracks.Group>): List<Pair<TextChoice, Tracks.Group>> {
@@ -344,7 +405,7 @@ class PlayerViewModel(
                 TextChoice("s:${sidecar.id}", sidecar.label.ifBlank { languageName(sidecar.language) ?: "外挂字幕" })
             } else {
                 embedded += 1
-                TextChoice("e:$embedded", format.describe("字幕 $embedded"))
+                TextChoice("$EMBEDDED$embedded", format.describe("字幕 $embedded"))
             }
             choice to group
         }
@@ -417,10 +478,155 @@ class PlayerViewModel(
         prefs.edit { putInt(KEY_FIT, mode.ordinal) }
     }
 
-    fun liftSubtitles(lift: Float) {
-        subtitleLift = lift.coerceIn(0f, MAX_LIFT)
-        prefs.edit { putFloat(KEY_LIFT, subtitleLift) }
+    fun styleSubtitles(style: SubtitleStyle) {
+        subtitleStyle = SubtitleStyle(
+            scale = style.scale.coerceIn(SubtitleStyle.SCALES),
+            secondaryScale = style.secondaryScale.coerceIn(SubtitleStyle.SCALES),
+            lift = style.lift.coerceIn(SubtitleStyle.LIFTS),
+            shift = style.shift.coerceIn(SubtitleStyle.SHIFTS),
+        )
+        prefs.edit {
+            putFloat(KEY_SCALE, subtitleStyle.scale)
+            putFloat(KEY_SECONDARY_SCALE, subtitleStyle.secondaryScale)
+            putFloat(KEY_LIFT, subtitleStyle.lift)
+            putFloat(KEY_SHIFT, subtitleStyle.shift)
+        }
     }
+
+    private fun readSubtitleStyle() = SubtitleStyle(
+        scale = prefs.getFloat(KEY_SCALE, 1f).coerceIn(SubtitleStyle.SCALES),
+        secondaryScale = prefs.getFloat(KEY_SECONDARY_SCALE, 1f).coerceIn(SubtitleStyle.SCALES),
+        lift = prefs.getFloat(KEY_LIFT, 0f).coerceIn(SubtitleStyle.LIFTS),
+        shift = prefs.getFloat(KEY_SHIFT, 0f).coerceIn(SubtitleStyle.SHIFTS),
+    )
+
+    /** [key] `null` turns the second track off. */
+    fun chooseSecondary(key: String?) {
+        if (key == null) {
+            wantedSecondary = null
+            dropSecondary()
+            return
+        }
+        val choice = textChoices.firstOrNull { it.key == key } ?: return
+        wantedSecondary = choice
+        attachSecondary(choice)
+    }
+
+    /**
+     * A track inside the file is read by [textTap] as playback goes, a little ahead; a sidecar,
+     * the AI track included, is fetched whole.
+     */
+    private fun attachSecondary(choice: TextChoice) {
+        secondaryLoad?.cancel()
+        secondarySelected = choice.key
+        secondaryLines = null
+        secondaryText = emptyList()
+        if (choice.key.startsWith(EMBEDDED)) {
+            secondaryLines = embeddedIds[choice.key]?.let(textTap::lines)
+            return
+        }
+        val sidecar = session?.subtitles?.firstOrNull { "$SIDECAR_KEY${it.id}" == choice.key } ?: return
+        secondaryLoad = viewModelScope.launch {
+            try {
+                secondaryLines = fetchWebVtt(client.absolute(sidecar.url))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (BuildConfig.DEBUG) Log.d(TAG, "second track", e)
+                notice = "${choice.label} 加载失败"
+                dropSecondary()
+            }
+        }
+    }
+
+    private fun dropSecondary() {
+        secondaryLoad?.cancel()
+        secondarySelected = null
+        secondaryLines = null
+        secondaryText = emptyList()
+    }
+
+    private suspend fun fetchWebVtt(url: String): TimedLines = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        signedIn.playerHttp.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            parseWebVtt(response.body.bytes())
+        }
+    }
+
+    // endregion
+
+    // region Danmaku
+
+    fun setDanmaku(settings: DanmakuSettings) {
+        val turnedOn = settings.visible && !danmakuSettings.visible
+        danmakuSettings = settings.normalized()
+        danmakuSettings.save(prefs)
+        if (turnedOn) loadDanmaku(player.currentPosition)
+    }
+
+    /** Comments with times in `[fromMs, toMs]`, from the windows loaded so far. */
+    fun danmakuBetween(fromMs: Long, toMs: Long): Sequence<DanmakuComment> = sequence {
+        var start = fromMs.coerceAtLeast(0) / DanmakuWindow.LENGTH_MS * DanmakuWindow.LENGTH_MS
+        while (start <= toMs) {
+            val list = danmakuWindows[start]
+            if (list != null) {
+                var i = list.firstAfter(fromMs)
+                while (i < list.size && list[i].timeMs <= toMs) yield(list[i++])
+            }
+            start += DanmakuWindow.LENGTH_MS
+        }
+    }
+
+    /** Loads the window playing now, and the next one as this one nears its end. */
+    private fun loadDanmaku(positionMs: Long) {
+        if (!danmakuSettings.visible || danmakuStopped || session == null) return
+        val start = positionMs / DanmakuWindow.LENGTH_MS * DanmakuWindow.LENGTH_MS
+        loadDanmakuWindow(start)
+        if (positionMs - start > DanmakuWindow.LENGTH_MS - DANMAKU_PREFETCH_MS) loadDanmakuWindow(start + DanmakuWindow.LENGTH_MS)
+    }
+
+    private fun loadDanmakuWindow(start: Long) {
+        if (start in danmakuWindows || start in danmakuPending) return
+        val duration = player.duration
+        if (duration != C.TIME_UNSET && duration > 0 && start >= duration) return
+        danmakuPending += start
+        val file = mediaFileId
+        viewModelScope.launch {
+            val window = try {
+                client.danmaku(file, start)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (file != mediaFileId) return@launch
+            window?.let { danmakuStatus = it.status }
+            when {
+                window?.ready == true -> {
+                    danmakuWindows[window.startMs] = window.comments
+                    danmakuPending -= start
+                    danmakuArrived = window.startMs
+                }
+                window?.final == true -> danmakuStopped = true
+                else -> {
+                    // Busy, or the server could not be reached: ask again later.
+                    delay(DANMAKU_RETRY_MS)
+                    if (file == mediaFileId) danmakuPending -= start
+                }
+            }
+        }
+    }
+
+    private fun resetDanmaku() {
+        danmakuWindows.clear()
+        danmakuPending.clear()
+        danmakuStopped = false
+        danmakuStatus = null
+        danmakuArrived = -1L
+    }
+
+    private fun readDanmakuSettings() = DanmakuSettings.read(prefs)
 
     // endregion
 
@@ -465,6 +671,12 @@ class PlayerViewModel(
         inCredits = false
         failure = null
         recentRetries.clear()
+        resetDanmaku()
+        textTap.clear()
+        secondaryLoad?.cancel()
+        secondaryLines = null
+        secondaryText = emptyList()
+        secondaryPending = wantedSecondary != null
         loading = viewModelScope.launch {
             switching = true
             try {
@@ -646,11 +858,18 @@ class PlayerViewModel(
         private const val TAG = "MeridianPlayer"
         val USER_AGENT = "Meridian-Android/${BuildConfig.VERSION_NAME}"
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-        const val MAX_LIFT = 0.3f
         private const val PREFS = "player"
         private const val KEY_FIT = "fit_mode"
         private const val KEY_LIFT = "subtitle_lift"
+        private const val KEY_SHIFT = "subtitle_shift"
+        private const val KEY_SCALE = "subtitle_scale"
+        private const val KEY_SECONDARY_SCALE = "subtitle_secondary_scale"
         private const val SIDECAR = "sidecar:"
+        private const val SIDECAR_KEY = "s:"
+        private const val EMBEDDED = "e:"
+        private const val SUBTITLE_TICK_MS = 100L
+        private const val DANMAKU_PREFETCH_MS = 20_000L
+        private const val DANMAKU_RETRY_MS = 30_000L
         private const val SEEK_STEP_MS = 10_000L
         private const val TICK_MS = 500L
         private const val PROGRESS_EVERY_MS = 10_000L
