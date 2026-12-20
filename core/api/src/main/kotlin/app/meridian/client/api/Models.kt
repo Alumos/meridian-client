@@ -41,7 +41,11 @@ data class SessionUser(
     val id: String,
     val username: String,
     val roleLabel: String = "",
-)
+    val role: String = "",
+) {
+    /** Only the super admin may change server-wide data such as skip rules. */
+    val isAdmin: Boolean get() = role == "super_admin"
+}
 
 /** `GET /api/v1/cinema/home`. */
 @Serializable

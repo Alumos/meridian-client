@@ -80,6 +80,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.androidx.palette)
     implementation(libs.coil.network.ktor3)
+    implementation(libs.coil.network.cache.control)
+    implementation(libs.coil.gif)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)

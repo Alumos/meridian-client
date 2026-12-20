@@ -639,8 +639,40 @@ class PlayerViewModel(
     }
 
     /** Another file picked while this player is open, for instance from the picture-in-picture window. */
-    fun play(file: String, title: String, subtitle: String?) {
-        if (file != mediaFileId) moveTo(file, title, subtitle, played = false)
+    /** Plays [file]; [tracks] from the detail page replace what was picked before. */
+    fun play(file: String, title: String, subtitle: String?, tracks: TrackPick? = null) {
+        if (file != mediaFileId) {
+            tracks?.let(::want)
+            moveTo(file, title, subtitle, played = false)
+            return
+        }
+        tracks?.audio?.let(::chooseAudio)
+        when (val text = tracks?.text) {
+            TrackPick.Text.Off -> chooseText(null)
+            is TrackPick.Text.Embedded -> chooseText("$EMBEDDED${text.ordinal}")
+            TrackPick.Text.Auto, null -> Unit
+        }
+    }
+
+    /** Sets what [applyWanted] puts in place once the next source's tracks are known. */
+    private fun want(tracks: TrackPick) {
+        tracks.audio?.let { wantedAudio = it }
+        when (val text = tracks.text) {
+            TrackPick.Text.Auto -> Unit
+            TrackPick.Text.Off -> {
+                wantsTextOff = true
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            }
+            is TrackPick.Text.Embedded -> {
+                wantsTextOff = false
+                wantedText = TextChoice("$EMBEDDED${text.ordinal}", text.label)
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            }
+        }
     }
 
     private fun moveTo(file: String, title: String, subtitle: String?, played: Boolean) {

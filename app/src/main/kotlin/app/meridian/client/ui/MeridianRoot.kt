@@ -191,7 +191,9 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
                 itemId = route.itemId,
                 onBack = { stacks.getValue(tab).removeLastOrNull() },
                 onSessionExpired = expired,
-                onPlay = play,
+                onPlay = { fileId, title, subtitle, tracks -> PlayerActivity.start(context, fileId, title, subtitle, tracks) },
+                onOpen = open,
+                onOpenCollection = { id, name -> stacks.getValue(tab).add(CollectionRoute(id, name)) },
             )
         }
     }

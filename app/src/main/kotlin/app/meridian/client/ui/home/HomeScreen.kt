@@ -8,6 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import app.meridian.client.ui.common.Star
+import app.meridian.client.ui.common.rememberSeed
+import app.meridian.client.ui.common.tinted
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,8 +52,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,10 +62,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -71,11 +73,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.palette.graphics.Palette
 import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.CinemaHome
@@ -87,14 +87,8 @@ import app.meridian.client.ui.LocalBottomBar
 import app.meridian.client.ui.LocalSignedIn
 import app.meridian.client.ui.common.PosterTile
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.toBitmap
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(
@@ -144,7 +138,7 @@ private fun HomeContent(
         val seed = rememberSeed(heroes.getOrNull(pager.currentPage)?.let { heroImage(signedIn, it, portrait) })
         val background by animateColorAsState(tinted(seed, surface), tween(700), label = "page")
         val heroInView by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
-        val heroHeight = heroHeight(portrait, maxWidth)
+        val heroHeight = heroHeight(portrait, maxWidth, maxHeight)
         val density = LocalDensity.current
         // Behind the status bar once the artwork is nearly gone, so the clock never sits on a title.
         val covered by remember(heroes.isEmpty(), heroHeight) {
@@ -180,8 +174,9 @@ private fun HomeContent(
     }
 }
 
-private fun heroHeight(portrait: Boolean, width: Dp): Dp =
-    if (portrait) width * 1.3f else (width * 9f / 16f).coerceAtMost(560.dp)
+/** Tall in portrait; 16:9 otherwise, short enough on a landscape phone to show the title. */
+private fun heroHeight(portrait: Boolean, width: Dp, height: Dp): Dp =
+    if (portrait) width * 1.3f else (width * 9f / 16f).coerceAtMost(minOf(560.dp, height * 0.7f))
 
 private fun LazyListScope.shelves(
     home: CinemaHome,
@@ -370,91 +365,69 @@ private fun Brand(modifier: Modifier) {
     }
 }
 
-/** The most vivid colour of [url]'s image, worked out from a small copy; null until it is known. */
-@Composable
-private fun rememberSeed(url: String?): Color? {
-    val signedIn = LocalSignedIn.current
-    val context = LocalContext.current
-    val known = remember { HashMap<String, Color>() }
-    // Keeps the last colour while the next one is worked out, so the page fades instead of flashing.
-    val seed by produceState<Color?>(initialValue = null, url) {
-        if (url == null) return@produceState
-        known[url]?.let {
-            value = it
-            return@produceState
-        }
-        val request = ImageRequest.Builder(context).data(url).size(96).allowHardware(false).build()
-        val bitmap = (signedIn.images.execute(request) as? SuccessResult)?.image?.toBitmap() ?: return@produceState
-        val rgb = withContext(Dispatchers.Default) {
-            Palette.from(bitmap).generate().let { it.vibrantSwatch ?: it.darkVibrantSwatch ?: it.dominantSwatch }?.rgb
-        } ?: return@produceState
-        Color(rgb).also {
-            known[url] = it
-            value = it
-        }
-    }
-    return seed
-}
-
-/** The page colour for [seed]: deep and muted in dark mode, pale in light mode, so text keeps its contrast. */
-private fun tinted(seed: Color?, surface: Color): Color {
-    seed ?: return surface
-    val hsl = FloatArray(3)
-    ColorUtils.colorToHSL(seed.toArgb(), hsl)
-    val dark = surface.luminance() < 0.5f
-    hsl[1] = hsl[1].coerceAtMost(if (dark) 0.55f else 0.45f)
-    hsl[2] = if (dark) 0.13f else 0.93f
-    return Color(ColorUtils.HSLToColor(hsl))
-}
-
-/** A library as a card: its name, its size, and a fan of three of its posters. */
+/** A library as a card: its cover when it has one, else its name, size and a fan of three posters. */
 @Composable
 private fun LibraryCard(shelf: LibraryShelf, onClick: () -> Unit) {
     val signedIn = LocalSignedIn.current
+    var covered by remember(shelf.libraryId) { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
         // A veil of the text colour, so the card takes on the page's tint instead of sitting on it in grey.
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-        modifier = Modifier.width(248.dp).height(136.dp),
+        modifier = Modifier.width(240.dp).aspectRatio(16f / 9f),
     ) {
         Box {
-            Column(Modifier.align(Alignment.CenterStart).padding(start = 18.dp).width(104.dp)) {
-                Text(
-                    shelf.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    "${shelf.totalItems} 部",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            val posters = shelf.items.mapNotNull { it.posterPath }.take(3)
-            Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(width = 118.dp, height = 112.dp)) {
-                // Back to front, each a little further right and turned the other way.
-                posters.indices.reversed().forEach { i ->
-                    val place = posters.size - 1 - i
-                    AsyncImage(
-                        model = signedIn.client.imageUrl(posters[i], 185),
-                        contentDescription = null,
-                        imageLoader = signedIn.images,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset(x = (place * 26).dp)
-                            .graphicsLayer { rotationZ = FanAngles[place.coerceAtMost(FanAngles.lastIndex)] }
-                            .shadow(4.dp, RoundedCornerShape(8.dp))
-                            .width(62.dp)
-                            .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                    )
-                }
-            }
+            if (!covered) PosterFan(shelf)
+            AsyncImage(
+                model = signedIn.client.libraryCoverUrl(shelf.libraryId),
+                contentDescription = shelf.name,
+                imageLoader = signedIn.images,
+                contentScale = ContentScale.Crop,
+                onSuccess = { covered = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PosterFan(shelf: LibraryShelf) {
+    val signedIn = LocalSignedIn.current
+    Column(Modifier.align(Alignment.CenterStart).padding(start = 18.dp).width(100.dp)) {
+        Text(
+            shelf.name,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            "${shelf.totalItems} 部",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    val posters = shelf.items.mapNotNull { it.posterPath }.take(3)
+    Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(width = 118.dp, height = 112.dp)) {
+        // Back to front, each a little further right and turned the other way.
+        posters.indices.reversed().forEach { i ->
+            val place = posters.size - 1 - i
+            AsyncImage(
+                model = signedIn.client.imageUrl(posters[i], 185),
+                contentDescription = null,
+                imageLoader = signedIn.images,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (place * 26).dp)
+                    .graphicsLayer { rotationZ = FanAngles[place.coerceAtMost(FanAngles.lastIndex)] }
+                    .shadow(4.dp, RoundedCornerShape(8.dp))
+                    .width(62.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            )
         }
     }
 }
@@ -488,7 +461,6 @@ private fun Shelf(
 }
 
 private const val HERO_TURN_MS = 6_000L
-private val Star = Color(0xFFFFC107)
 private val LandscapeWidth = 260.dp
 private val PosterWidth = 128.dp
 

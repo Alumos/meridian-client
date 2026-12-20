@@ -40,7 +40,7 @@ import kotlin.math.roundToInt
  */
 class PlayerActivity : ComponentActivity() {
 
-    private data class Request(val fileId: String, val title: String, val subtitle: String?)
+    private data class Request(val fileId: String, val title: String, val subtitle: String?, val tracks: TrackPick?)
 
     private var request by mutableStateOf<Request?>(null)
     private var inPip by mutableStateOf(false)
@@ -78,7 +78,7 @@ class PlayerActivity : ComponentActivity() {
                         val vm = viewModel(key = "player@${current.token.hashCode()}") {
                             PlayerViewModel(application, signedIn, container.appScope, first.fileId, first.title, first.subtitle)
                         }
-                        LaunchedEffect(request) { request?.let { vm.play(it.fileId, it.title, it.subtitle) } }
+                        LaunchedEffect(request) { request?.let { vm.play(it.fileId, it.title, it.subtitle, it.tracks) } }
                         LaunchedEffect(vm.playing, vm.aspect) { updatePip(vm.playing, vm.aspect) }
                         PlayerScreen(vm, inPip, onBack = ::finish)
                     }
@@ -153,7 +153,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun Intent.toRequest(): Request? {
         val fileId = getStringExtra(EXTRA_FILE)?.takeIf { it.isNotEmpty() } ?: return null
-        return Request(fileId, getStringExtra(EXTRA_TITLE).orEmpty(), getStringExtra(EXTRA_SUBTITLE))
+        return Request(fileId, getStringExtra(EXTRA_TITLE).orEmpty(), getStringExtra(EXTRA_SUBTITLE), TrackPick.from(this))
     }
 
     companion object {
@@ -168,13 +168,12 @@ class PlayerActivity : ComponentActivity() {
         /** Sentinel for "the stored session has not been read yet". */
         private val Pending = Session("", "", "")
 
-        fun start(context: Context, mediaFileId: String, title: String, subtitle: String?) {
-            context.startActivity(
-                Intent(context, PlayerActivity::class.java)
-                    .putExtra(EXTRA_FILE, mediaFileId)
-                    .putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_SUBTITLE, subtitle),
-            )
+        fun start(context: Context, mediaFileId: String, title: String, subtitle: String?, tracks: TrackPick? = null) {
+            val intent = Intent(context, PlayerActivity::class.java)
+                .putExtra(EXTRA_FILE, mediaFileId)
+                .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_SUBTITLE, subtitle)
+            context.startActivity(tracks?.writeTo(intent) ?: intent)
         }
     }
 }

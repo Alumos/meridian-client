@@ -138,7 +138,7 @@ private fun LibraryPicker(vm: LibraryViewModel) {
             )
             vm.libraries.forEach { library ->
                 DropdownMenuItem(
-                    text = { Text("${library.name}  ${library.totalItems}") },
+                    text = { Text(library.name) },
                     trailingIcon = { RadioButton(selected = vm.libraryId == library.libraryId, onClick = null) },
                     onClick = {
                         open = false

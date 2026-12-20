@@ -2,11 +2,15 @@ package app.meridian.client
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.data.Session
 import app.meridian.client.data.SessionStore
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
+import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
 import io.ktor.client.engine.okhttp.OkHttp
@@ -54,7 +58,12 @@ class SignedInScope(context: Context, val session: Session) {
 
     @OptIn(ExperimentalCoilApi::class)
     val images: ImageLoader = ImageLoader.Builder(context)
-        .components { add(KtorNetworkFetcherFactory(client.http)) }
+        .components {
+            // Posters are immutable, library covers change and say so in max-age and ETag.
+            add(KtorNetworkFetcherFactory(httpClient = { client.http }, cacheStrategy = { CacheControlCacheStrategy() }))
+            // Library covers may be animated GIFs.
+            add(if (Build.VERSION.SDK_INT >= 28) AnimatedImageDecoder.Factory() else GifDecoder.Factory())
+        }
         .crossfade(true)
         .build()
 

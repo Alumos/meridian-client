@@ -112,6 +112,35 @@ class MeridianClient(
     suspend fun item(id: String): ItemDetail = unwrap(http.get("api/v1/cinema/items/$id"))
 
     /** A fresh signed play address plus resume point and stream info. */
+    /** Returns whether the item is now a favourite. */
+    suspend fun setFavorite(itemId: String, favorite: Boolean): Boolean =
+        unwrap<FavoriteState>(
+            http.put("api/v1/cinema/items/$itemId/favorite") {
+                contentType(ContentType.Application.Json)
+                setBody(FavoriteBody(favorite))
+            },
+        ).isFavorite
+
+    /** Marks one file ([mediaFileId]) or, when it is `null`, every file of the item. */
+    suspend fun setPlayed(itemId: String, mediaFileId: String?, played: Boolean) {
+        unwrap<kotlinx.serialization.json.JsonElement>(
+            http.post("api/v1/playback/$itemId/played") {
+                contentType(ContentType.Application.Json)
+                setBody(PlayedBody(mediaFileId, played))
+            },
+        )
+    }
+
+    suspend fun skipRules(itemId: String): List<SkipRule> = unwrap(http.get("api/v1/cinema/items/$itemId/skip-rules"))
+
+    /** Saves one rule (super admin only) and returns the item's rules. */
+    suspend fun saveSkipRule(itemId: String, rule: SkipRule): List<SkipRule> = unwrap(
+        http.put("api/v1/cinema/items/$itemId/skip-rules") {
+            contentType(ContentType.Application.Json)
+            setBody(rule)
+        },
+    )
+
     suspend fun playbackSession(mediaFileId: String): PlaybackSession =
         unwrap(http.post("api/v1/playback/$mediaFileId/session"))
 
@@ -194,6 +223,9 @@ class MeridianClient(
         if (sha256.isNullOrBlank()) return null
         return if (width != null) "$baseUrl/api/v1/images/$sha256?w=$width" else "$baseUrl/api/v1/images/$sha256"
     }
+
+    /** A library's cover, still or animated, 16:9 with the name drawn in; 404 when it has none. */
+    fun libraryCoverUrl(libraryId: String): String = "$baseUrl/api/v1/libraries/$libraryId/cover"
 
     override fun close() = http.close()
 

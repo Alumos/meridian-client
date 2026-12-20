@@ -1,6 +1,14 @@
 package app.meridian.client.api
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.roundToLong
 
 /** `GET /api/v1/cinema/items/{id}`: a movie or series with its seasons, episodes and files. */
 @Serializable
@@ -20,6 +28,14 @@ data class ItemDetail(
     val isFavorite: Boolean = false,
 ) {
     val isSeries: Boolean get() = item.mediaKind != "movie"
+
+    /** A movie whose main file is watched, or a series with every playable episode watched. */
+    val isPlayed: Boolean
+        get() = if (isSeries) {
+            episodes.filter { it.primaryFileId != null }.let { it.isNotEmpty() && it.all(Episode::isPlayed) }
+        } else {
+            primaryFileId?.let { progressByFile[it]?.isPlayed } ?: false
+        }
 
     /** Seasons that have episodes, specials (season 0) last. */
     val playableSeasons: List<Int>
@@ -52,6 +68,48 @@ data class ItemDetail(
         return PlayTarget(episode.primaryFileId!!, episode, if (episode.isPlayed) 0 else episode.positionMs)
     }
 
+    /** [fileId]'s audio tracks in file order, the order the player numbers them in. */
+    fun audioTracks(fileId: String?): List<MediaStream> =
+        streamsByFile[fileId].orEmpty().filter { it.streamType == "audio" }.sortedBy { it.streamIndex }
+
+    /** Subtitles inside [fileId], in file order; sidecar files are only known once playback starts. */
+    fun subtitleTracks(fileId: String?): List<MediaStream> =
+        streamsByFile[fileId].orEmpty().filter { it.streamType == "subtitle" }.sortedBy { it.streamIndex }
+
+    /** The star rating: TMDb, else Douban, like the home cards. */
+    val rating: Float? get() = (item.ratingTmdb ?: item.ratingDouban)?.takeIf { it > 0 }
+
+    /** Each source's rating, shown side by side only when there are at least two to compare. */
+    val ratings: List<Pair<String, String>>
+        get() = listOfNotNull(
+            item.ratingTmdb?.let { "TMDB" to it },
+            item.ratingImdb?.let { "IMDb" to it },
+            item.ratingDouban?.let { "豆瓣" to it },
+        ).filter { it.second > 0 }
+            .map { (name, value) -> name to String.format(Locale.ROOT, "%.1f", value) }
+            .takeIf { it.size >= 2 }
+            .orEmpty()
+
+    /**
+     * What [target] is: running time, air date (the year for a movie), resolution, dynamic range,
+     * frame rate and size, each left out when unknown.
+     */
+    fun facts(target: PlayTarget?): List<String> {
+        val file = target?.let { t -> files.firstOrNull { it.id == t.mediaFileId } }
+        val episode = target?.episode
+        val seconds = episode?.runtimeSec?.toLong()?.takeIf { it > 0 }
+            ?: (file?.durationMs ?: episode?.durationMs)?.takeIf { it > 0 }?.div(1000)
+        val video = target?.let { streamsByFile[it.mediaFileId] }?.firstOrNull { it.streamType == "video" }
+        return listOfNotNull(
+            seconds?.let(::runningTime),
+            episode?.airedOn?.let(::chineseDate) ?: item.releaseYear?.toString(),
+            file?.specTags?.resolution?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT),
+            file?.specTags?.dynamicRange?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT),
+            video?.frameRate?.takeIf { it > 0 }?.let { frameRate(it) + "FPS" },
+            file?.sizeBytes?.takeIf { it > 0 }?.let(::fileSize),
+        )
+    }
+
     /** The playable episode after [episodeId], across seasons; specials only follow specials. */
     fun episodeAfter(episodeId: String?): Episode? {
         val ordered = episodes.filter { it.primaryFileId != null }
@@ -78,7 +136,41 @@ data class ItemRecord(
     val posterPath: String? = null,
     val backdropPath: String? = null,
     val ratingTmdb: Float? = null,
+    val ratingImdb: Float? = null,
+    val ratingDouban: Float? = null,
+    val metadataJson: ItemMetadata = ItemMetadata(),
+) {
+    val collection: CollectionRef? get() = metadataJson.collection
+}
+
+/** The parts of the scraped metadata the client reads. */
+@Serializable
+data class ItemMetadata(val collection: CollectionRef? = null)
+
+/** The film series (TMDb collection) a movie belongs to. */
+@Serializable
+data class CollectionRef(val id: Long, val name: String)
+
+/**
+ * Where to skip in a work, for all of it ([seasonNumber] `null`) or one season. [creditsMs] is how
+ * long the credits run before the end; all zeros removes the rule.
+ */
+@Serializable
+data class SkipRule(
+    val seasonNumber: Int? = null,
+    val introStartMs: Int = 0,
+    val introEndMs: Int = 0,
+    val creditsMs: Int = 0,
 )
+
+@Serializable
+internal data class FavoriteBody(val favorite: Boolean)
+
+@Serializable
+internal data class FavoriteState(val isFavorite: Boolean)
+
+@Serializable
+internal data class PlayedBody(val mediaFileId: String?, val isPlayed: Boolean)
 
 @Serializable
 data class CastMember(
@@ -104,11 +196,15 @@ data class Episode(
     val overview: String? = null,
     val stillPath: String? = null,
     val runtimeSec: Int? = null,
+    /** The server sends `[year, day of year]`; `YYYY-MM-DD` is read too. */
+    val airDate: JsonElement? = null,
     val primaryFileId: String? = null,
     val durationMs: Long? = null,
     val positionMs: Long = 0,
     val isPlayed: Boolean = false,
 ) {
+    val airedOn: LocalDate? get() = airDate?.let(::readDate)
+
     val progress: Float
         get() = if (isPlayed) 1f else durationMs?.takeIf { it > 0 }?.let { (positionMs.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
 }
@@ -144,11 +240,14 @@ data class MediaStream(
     val channels: Int? = null,
     val isDefault: Boolean = false,
 ) {
-    /** `日语 · AAC · 5.1`, or the track's own title when it has one. */
+    /**
+     * `日语 · AAC · 5.1`, with the track's own title in place of the language when it has one; a
+     * title that is just the release's file name says nothing and is left out.
+     */
     val label: String
         get() = listOfNotNull(
-            title?.takeIf { it.isNotBlank() } ?: languageName(language),
-            codecName.uppercase().takeIf { it.isNotBlank() },
+            title?.trim()?.takeIf { it.isNotEmpty() && !looksLikeFileName(it) } ?: languageName(language),
+            codecLabel(codecName),
             channels?.let(::channelLayout),
         ).joinToString(" · ").ifEmpty { "音轨 $streamIndex" }
 }
@@ -160,6 +259,20 @@ private val LANGUAGES = mapOf(
     "de" to "德语", "ger" to "德语", "deu" to "德语", "es" to "西班牙语", "spa" to "西班牙语",
     "ru" to "俄语", "rus" to "俄语", "th" to "泰语", "tha" to "泰语",
 )
+
+private val CODECS = mapOf(
+    "subrip" to "SRT", "srt" to "SRT", "ass" to "ASS", "ssa" to "SSA", "webvtt" to "WebVTT",
+    "mov_text" to "TX3G", "hdmv_pgs_subtitle" to "PGS", "dvd_subtitle" to "VobSub", "dvb_subtitle" to "DVB",
+    "eac3" to "E-AC3", "ac3" to "AC3", "truehd" to "TrueHD", "dts" to "DTS", "aac" to "AAC",
+    "flac" to "FLAC", "opus" to "Opus", "mp3" to "MP3", "vorbis" to "Vorbis",
+)
+
+private fun codecLabel(codec: String): String? =
+    codec.trim().lowercase().takeIf { it.isNotEmpty() }?.let { CODECS[it] ?: it.uppercase() }
+
+/** `Spectre.2015.2160p.BluRay.REMUX…`: no spaces, dotted, long. */
+private fun looksLikeFileName(title: String): Boolean =
+    title.length > 20 && ' ' !in title && title.count { it == '.' } >= 2
 
 fun languageName(code: String?): String? {
     val key = code?.lowercase()?.substringBefore('-')?.takeIf { it.isNotBlank() && it != "und" } ?: return null
@@ -180,3 +293,50 @@ data class Progress(
     val durationMs: Long = 0,
     val isPlayed: Boolean = false,
 )
+
+/** `24分钟`, `2小时6分钟`. */
+fun runningTime(seconds: Long): String {
+    val minutes = ((seconds + 30) / 60).coerceAtLeast(1)
+    return if (minutes < 60) "${minutes}分钟" else if (minutes % 60 == 0L) "${minutes / 60}小时" else "${minutes / 60}小时${minutes % 60}分钟"
+}
+
+fun chineseDate(date: LocalDate): String = "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
+
+/** A `time::Date` as the server writes it, `[year, day of year]`, or an ISO date string. */
+internal fun readDate(json: JsonElement): LocalDate? = runCatching {
+    when (json) {
+        is JsonArray -> LocalDate.ofYearDay(json[0].jsonPrimitive.int, json[1].jsonPrimitive.int)
+        is JsonPrimitive -> LocalDate.parse(json.content.take(10))
+        else -> null
+    }
+}.getOrNull()
+
+/** `23.976`, `24`, `29.97`. */
+fun frameRate(fps: Double): String =
+    String.format(Locale.ROOT, "%.3f", fps).trimEnd('0').trimEnd('.')
+
+/** `803M`, `4.2G`, in binary units like file managers on Android. */
+fun fileSize(bytes: Long): String {
+    val mib = bytes / (1024.0 * 1024.0)
+    return if (mib < 1024) "${mib.roundToLong().coerceAtLeast(1)}M" else String.format(Locale.ROOT, "%.1fG", mib / 1024)
+}
+
+/** `1:30` or `1:02:03` for a duration; empty for zero, so an unset field stays blank. */
+fun formatClock(ms: Int): String {
+    if (ms <= 0) return ""
+    val total = (ms + 500) / 1000
+    val (h, m, sec) = Triple(total / 3600, total / 60 % 60, total % 60)
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+/** Reads `h:mm:ss`, `m:ss` or plain seconds (either colon); blank is zero, nonsense is `null`. */
+fun parseClock(text: String): Int? {
+    val raw = text.trim()
+    if (raw.isEmpty()) return 0
+    val parts = raw.split(':', '：').map { it.trim() }
+    if (parts.size > 3 || parts.any { it.toDoubleOrNull()?.takeIf { v -> v >= 0 && it.all { c -> c.isDigit() || c == '.' } } == null }) {
+        return null
+    }
+    val seconds = parts.fold(0.0) { acc, p -> acc * 60 + p.toDouble() }
+    return (seconds * 1000).toLong().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+}

@@ -141,6 +141,94 @@ class MeridianClientTest {
     }
 
     @Test
+    fun `favourite, played and skip rules send what the server expects`() = runTest {
+        val calls = mutableListOf<String>()
+        val client = MeridianClient(
+            base,
+            engine { request ->
+                val body = (request.body as io.ktor.http.content.TextContent).text
+                calls += "${request.method.value} ${request.url.encodedPath} $body"
+                when {
+                    request.url.encodedPath.endsWith("/favorite") -> json("""{"data":{"is_favorite":true},"request_id":"r"}""")
+                    request.url.encodedPath.endsWith("/played") -> json("""{"data":{"updated_files":3,"is_played":true},"request_id":"r"}""")
+                    else -> json(
+                        """{"data":[{"media_item_id":"m1","season_number":null,"intro_start_ms":0,"intro_end_ms":90000,"credits_ms":120000}],"request_id":"r"}""",
+                    )
+                }
+            },
+        )
+        assertThat(client.setFavorite("m1", true)).isTrue()
+        client.setPlayed("m1", null, true)
+        val rules = client.saveSkipRule("m1", SkipRule(introEndMs = 90_000, creditsMs = 120_000))
+        assertThat(calls).containsExactly(
+            """PUT /api/v1/cinema/items/m1/favorite {"favorite":true}""",
+            """POST /api/v1/playback/m1/played {"is_played":true}""",
+            """PUT /api/v1/cinema/items/m1/skip-rules {"intro_end_ms":90000,"credits_ms":120000}""",
+        ).inOrder()
+        assertThat(rules.single()).isEqualTo(SkipRule(null, 0, 90_000, 120_000))
+    }
+
+    @Test
+    fun `a movie names its collection and admins are told apart`() {
+        val item = MeridianJson.decodeFromString<ItemRecord>(
+            """{"id":"m1","media_kind":"movie","title":"Film","metadata_json":{"collection":{"id":10,"name":"系列","poster_path":null},"tagline":"x"}}""",
+        )
+        assertThat(item.collection).isEqualTo(CollectionRef(10, "系列"))
+        val bare = MeridianJson.decodeFromString<ItemRecord>("""{"id":"m2","media_kind":"tv","title":"Show","metadata_json":{"collection":null}}""")
+        assertThat(bare.collection).isNull()
+        assertThat(SessionUser("u", "a", role = "super_admin").isAdmin).isTrue()
+        assertThat(SessionUser("u", "b", role = "member").isAdmin).isFalse()
+    }
+
+    @Test
+    fun `skip times read and print like the web`() {
+        assertThat(parseClock("1:30")).isEqualTo(90_000)
+        assertThat(parseClock(" 90 ")).isEqualTo(90_000)
+        assertThat(parseClock("1：02：03")).isEqualTo(3_723_000)
+        assertThat(parseClock("")).isEqualTo(0)
+        assertThat(parseClock("1:x")).isNull()
+        assertThat(parseClock("-5")).isNull()
+        assertThat(parseClock("1:2:3:4")).isNull()
+        assertThat(formatClock(0)).isEmpty()
+        assertThat(formatClock(90_000)).isEqualTo("1:30")
+        assertThat(formatClock(3_723_000)).isEqualTo("1:02:03")
+    }
+
+    @Test
+    fun `facts describe the file the play button starts`() {
+        val episode = MeridianJson.decodeFromString<Episode>(
+            """{"id":"e1","season_number":1,"episode_number":1,"runtime_sec":1440,"air_date":[1996,38],"primary_file_id":"f1"}""",
+        )
+        assertThat(MeridianJson.decodeFromString<Episode>("""{"id":"e2","season_number":1,"episode_number":2,"air_date":"2026-12-04"}""").airedOn)
+            .isEqualTo(java.time.LocalDate.of(2026, 12, 4))
+        val detail = ItemDetail(
+            item = ItemRecord("s", mediaKind = "tv", title = "Show", ratingTmdb = 7.6f, ratingImdb = 6.8f),
+            episodes = listOf(episode),
+            files = listOf(MediaFile("f1", "e1", 842_000_000, SpecTags(resolution = "1080p", dynamicRange = "SDR"))),
+            streamsByFile = mapOf("f1" to listOf(MediaStream(0, "video", frameRate = 23.976023))),
+        )
+        assertThat(detail.facts(detail.playTarget())).containsExactly("24分钟", "1996年2月7日", "1080P", "SDR", "23.976FPS", "803M").inOrder()
+        assertThat(detail.ratings).containsExactly("TMDB" to "7.6", "IMDb" to "6.8").inOrder()
+        assertThat(detail.copy(item = detail.item.copy(ratingImdb = null)).ratings).isEmpty()
+        val tracks = detail.copy(
+            streamsByFile = mapOf(
+                "f1" to listOf(
+                    MediaStream(3, "subtitle", "ass", "zh"), MediaStream(2, "audio", "aac", "ja"),
+                    MediaStream(1, "audio", "flac", "zh"), MediaStream(0, "video"),
+                ),
+            ),
+        )
+        assertThat(tracks.audioTracks("f1").map { it.streamIndex }).containsExactly(1, 2).inOrder()
+        assertThat(tracks.subtitleTracks("f1").single().label).isEqualTo("中文 · ASS")
+        assertThat(MediaStream(1, "audio", "dts", "eng", title = "Spectre.2015.2160p.BluRay.REMUX.HEVC-FGT", channels = 8).label)
+            .isEqualTo("英语 · DTS · 7.1")
+        assertThat(MediaStream(2, "subtitle", "subrip", "chi", title = "简体中文").label).isEqualTo("简体中文 · SRT")
+        assertThat(runningTime(7560)).isEqualTo("2小时6分钟")
+        assertThat(frameRate(24.0)).isEqualTo("24")
+        assertThat(fileSize(4_509_715_660)).isEqualTo("4.2G")
+    }
+
+    @Test
     fun `items sends only the filters given`() = runTest {
         var query: String? = null
         val page = MeridianClient(
