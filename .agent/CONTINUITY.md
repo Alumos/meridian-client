@@ -41,7 +41,18 @@
   - 单元测试和 Lint 通过。模拟器上验证了弹幕、设置保存、内封副字幕、双语加副字幕的堆叠、长句贴边。
   - 双指缩小 adb 模拟不了，没有验证。尚未提交。
 
+- 2026-12-20T00:25Z [USER] 先补全 UI，没做的功能留置灰占位；从导航骨架开始。中途要求设置不要堆在「我的」页，按功能分类、点进二级页再调节（参考 SenPlayer）。
+- 2026-12-20T00:25Z [TOOL] 完成：四个标签（自适应底栏/侧栏，各自返回栈）、「我的」分类入口和五个设置页（播放、字幕、弹幕、缓存、关于）、服务端退出登录、可设置的快进步长和字幕语言。片库、搜索暂为空页。检查和 Lint 零问题，模拟器验证了切换标签保留详情页、返回逻辑、各设置页和横屏侧栏。尚未提交。
+- 2026-12-20T00:34Z [USER] 先做片库和搜索；之后把播放设置改成按播放内核分别设置参数（不只是画面缩放）；首页参考用户给的截图（沉浸式主视觉、按海报取色、悬浮导航）。
+- 2026-12-20T00:34Z [TOOL] 片库（媒体库切换、类型筛选、排序、分页网格、合集页）和搜索（作品 + 合集）已完成，检查和 Lint 零问题，模拟器验证通过。尚未提交。
+- 2026-12-20T00:42Z [USER] 硬解优先、出错再退回软解（硬解性能和功耗更好）。
+- 2026-12-20T00:42Z [TOOL] 播放设置改为按内核拆分：ExoPlayer 参数页（解码、隧道、缓冲、音频），mpv 置灰。解码中途出错时自动翻转一次软硬解顺序，模拟器上验证了两个方向。检查和 Lint 零问题，尚未提交。
+- 2026-12-20T00:59Z [USER] 先做首页，参照用户给的截图：沉浸式主视觉、按海报取色、悬浮导航。
+- 2026-12-20T00:59Z [TOOL] 首页已重做：主视觉轮播、整页按海报取色、悬浮胶囊底栏（`LocalBottomBar`）、媒体库卡片（点击跳到片库并选中该库），主视觉滚走后状态栏补上底色。检查和 Lint 零问题，模拟器上验证了浅色和深色主题。尚未提交。
+
 [DISCOVERIES]
+- 2026-12-20T00:42Z [TOOL] 模拟器的软件解码器 `c2.android.hevc.decoder` 和硬件解码器 `c2.goldfish.hevc.decoder` 都解不了 HEVC 10-bit（1080p 动画、4K 杜比视界），都报 `ERROR_CODE_DECODING_FAILED`。出错发生在初始化之后，所以 Media3 的 `setEnableDecoderFallback` 接不住。
+- 2026-12-20T00:25Z [TOOL] `NavigationSuiteScaffold` 默认在手机横屏时仍用底栏，现在按窗口宽度 ≥ medium 自己切换成侧栏。
 - 2026-12-20T00:25Z [TOOL] Compose 的 `drawText(TextLayoutResult)` 在 `drawStyle` 传 null 时会沿用上一次的设置。先描边再填充时，填充那一遍必须显式传 `Fill`，否则字是空心的（用户在模拟器上发现）。
 - 2026-12-20T00:25Z [TOOL] Media3 1.11 的 `DefaultMediaSourceFactory` 会调用自定义 ExtractorsFactory 的 `experimentalSetTextTrackTranscodingEnabled`/`setSubtitleParserFactory`；字幕在具体的解封装器内部解析，所以外层包装收到的是 `application/x-media3-cues` 样本，可以用 `CueDecoder` 解码。
 - 2026-12-19T15:35Z [TOOL] Media3 1.11 的 SSA 解析器忽略 `MarginV`：双语字幕的两行都落在 `line=0.95`，叠在一起。另外，`SubtitleView.setUserDefaultStyle()` 在系统字幕关闭时会画出黑底框。

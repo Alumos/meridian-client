@@ -67,7 +67,47 @@ class MeridianClient(
 
     suspend fun me(): SessionUser = unwrap(http.get("api/v1/auth/me"))
 
+    /** Revokes this token on the server; errors are ignored, the token is dropped locally anyway. */
+    suspend fun logout() {
+        try {
+            http.post("api/v1/auth/logout")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // An unreachable server lets the token run out on its own.
+        }
+    }
+
     suspend fun home(): CinemaHome = unwrap(http.get("api/v1/cinema/home"))
+
+    /** Works matching every filter given; [query] matches loosely and ranks by match. */
+    suspend fun items(
+        libraryId: String? = null,
+        mediaKind: String? = null,
+        query: String? = null,
+        sort: ItemSort = ItemSort.Updated,
+        offset: Int = 0,
+        limit: Int = PAGE_SIZE,
+    ): ItemPage = unwrap(
+        http.get("api/v1/cinema/items") {
+            libraryId?.let { parameter("library_id", it) }
+            mediaKind?.let { parameter("media_kind", it) }
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { parameter("q", it) }
+            parameter("sort", sort.wire)
+            parameter("offset", offset)
+            parameter("limit", limit)
+        },
+    )
+
+    suspend fun collections(query: String? = null, offset: Int = 0, limit: Int = PAGE_SIZE): CollectionPage = unwrap(
+        http.get("api/v1/cinema/collections") {
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { parameter("q", it) }
+            parameter("offset", offset)
+            parameter("limit", limit)
+        },
+    )
+
+    suspend fun collection(tmdbId: Long): CollectionDetail = unwrap(http.get("api/v1/cinema/collections/$tmdbId"))
 
     suspend fun item(id: String): ItemDetail = unwrap(http.get("api/v1/cinema/items/$id"))
 
@@ -169,6 +209,7 @@ class MeridianClient(
     companion object {
         const val SESSION_COOKIE = "meridian_session"
         const val CLIENT_NAME = "android"
+        const val PAGE_SIZE = 60
     }
 }
 

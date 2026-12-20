@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +50,7 @@ import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.Episode
 import app.meridian.client.api.ItemDetail
+import app.meridian.client.ui.LocalBottomBar
 import app.meridian.client.ui.home.Artwork
 import app.meridian.client.ui.home.episodeLabel
 import coil3.compose.AsyncImage
@@ -97,7 +101,9 @@ private fun DetailContent(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(
+            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + LocalBottomBar.current + 32.dp,
+        ),
     ) {
         item(key = "header") {
             Header(detail, signedIn)

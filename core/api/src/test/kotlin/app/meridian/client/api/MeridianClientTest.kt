@@ -125,6 +125,68 @@ class MeridianClientTest {
     }
 
     @Test
+    fun `logout revokes the token on the server and shrugs off failures`() = runTest {
+        var call: String? = null
+        MeridianClient(
+            base,
+            engine { request ->
+                call = "${request.method.value} ${request.url.encodedPath} ${request.headers[HttpHeaders.Authorization]}"
+                json("""{"data":{"logged_out":true},"request_id":"req_3"}""")
+            },
+            token = "tok123",
+        ).logout()
+        assertThat(call).isEqualTo("POST /api/v1/auth/logout Bearer tok123")
+
+        MeridianClient(base, engine { error("offline") }, token = "tok123").logout()
+    }
+
+    @Test
+    fun `items sends only the filters given`() = runTest {
+        var query: String? = null
+        val page = MeridianClient(
+            base,
+            engine { request ->
+                query = request.url.encodedQuery
+                json(
+                    """{"data":{"items":[{"id":"m1","library_id":"l1","media_kind":"movie","title":"Film",
+                    "release_year":2024,"poster_path":"abc","library_name":"电影","file_count":1}],"total":61},"request_id":"r"}""",
+                )
+            },
+        ).items(libraryId = "l1", query = "  film ", sort = ItemSort.Rating, offset = 60)
+        assertThat(query).isEqualTo("library_id=l1&q=film&sort=rating&offset=60&limit=60")
+        assertThat(page.total).isEqualTo(61)
+        assertThat(page.items.single().title).isEqualTo("Film")
+    }
+
+    @Test
+    fun `collections read their year span`() = runTest {
+        val client = MeridianClient(
+            base,
+            engine { request ->
+                if (request.url.encodedPath.endsWith("/collections/10")) {
+                    json(
+                        """{"data":{"collection":{"tmdb_id":10,"name":"系列","item_count":2,"first_year":1979},
+                        "items":[]},"request_id":"r"}""",
+                    )
+                } else {
+                    json(
+                        """{"data":{"items":[{"tmdb_id":10,"name":"系列","item_count":2,"first_year":1979,
+                        "last_year":1986,"rating":7.9}],"total":1},"request_id":"r"}""",
+                    )
+                }
+            },
+        )
+        assertThat(client.collections().items.single().years).isEqualTo("1979–1986")
+        assertThat(client.collection(10).collection.years).isEqualTo("1979")
+    }
+
+    @Test
+    fun `genre ids read as names and unknown ones are left out`() {
+        val card = ItemCard("m", "l", "movie", "Film", genreIds = listOf(27, 878, 1, 10765))
+        assertThat(card.genres).containsExactly("恐怖", "科幻", "科幻奇幻").inOrder()
+    }
+
+    @Test
     fun `server addresses are normalized`() {
         assertThat(normalizeServerUrl(" 192.168.1.2:8080/ ")).isEqualTo("http://192.168.1.2:8080")
         assertThat(normalizeServerUrl("https://nas.example.com/")).isEqualTo("https://nas.example.com")

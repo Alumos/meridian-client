@@ -84,7 +84,12 @@ data class ItemCard(
     val unplayedEpisodeCount: Int = 0,
     val isPlayed: Boolean = false,
     val isFavorite: Boolean = false,
-)
+    val contentRating: String? = null,
+    val genreIds: List<Int> = emptyList(),
+) {
+    val genres: List<String>
+        get() = genreNames(genreIds)
+}
 
 @Serializable
 data class ContinueWatching(

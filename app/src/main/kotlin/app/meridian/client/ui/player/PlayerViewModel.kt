@@ -1,7 +1,6 @@
 package app.meridian.client.ui.player
 
 import android.app.Application
-import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -9,7 +8,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,7 +24,6 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.util.EventLogger
@@ -54,9 +51,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
-
-/** A decoder that fails to start (common on TVs) gives way to the next one the system offers. */
-private fun renderers(context: Context) = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
 
 /** What is playing: the file itself, or a server conversion at a tier. */
 sealed interface Quality {
@@ -101,7 +95,15 @@ class PlayerViewModel(
     /** Every subtitle track inside the file, as the player reads it. */
     private val textTap = TextTap()
 
-    val player: ExoPlayer = ExoPlayer.Builder(app, renderers(app))
+    private val exo = ExoSettings.read(PlayerPrefs.of(app))
+    private val decoders = DecoderOrder(softwareFirst = exo.decoder == ExoSettings.Decoder.Software)
+
+    /** Set once the other kind of decoder has been tried for this file. */
+    private var decoderSwitched = false
+
+    val player: ExoPlayer = ExoPlayer.Builder(app, exo.renderers(app, decoders))
+        .setTrackSelector(exo.trackSelector(app))
+        .setLoadControl(exo.loadControl())
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(
                 OkHttpDataSource.Factory(signedIn.playerHttp).setUserAgent(USER_AGENT),
@@ -113,12 +115,12 @@ class PlayerViewModel(
             true,
         )
         .setHandleAudioBecomingNoisy(true)
-        .setSeekBackIncrementMs(SEEK_STEP_MS)
-        .setSeekForwardIncrementMs(SEEK_STEP_MS)
+        .setSeekBackIncrementMs(PlayerPrefs.seekStepSeconds(PlayerPrefs.of(app)) * 1000L)
+        .setSeekForwardIncrementMs(PlayerPrefs.seekStepSeconds(PlayerPrefs.of(app)) * 1000L)
         .build()
         .apply {
             trackSelectionParameters = trackSelectionParameters.buildUpon()
-                .setPreferredTextLanguages("zh")
+                .setPreferredTextLanguages(*listOfNotNull(PlayerPrefs.subtitleLanguage(PlayerPrefs.of(app)).ifEmpty { null }).toTypedArray())
                 .build()
         }
 
@@ -152,12 +154,12 @@ class PlayerViewModel(
     var speed by mutableFloatStateOf(1f)
         private set
 
-    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = PlayerPrefs.of(app)
 
-    var fitMode by mutableStateOf(FitMode.entries.getOrElse(prefs.getInt(KEY_FIT, 0)) { FitMode.Fit })
+    var fitMode by mutableStateOf(PlayerPrefs.fit(prefs))
         private set
 
-    var subtitleStyle by mutableStateOf(readSubtitleStyle())
+    var subtitleStyle by mutableStateOf(PlayerPrefs.subtitleStyle(prefs))
         private set
 
     /** Subtitle lines on screen now, as the player gives them. */
@@ -475,30 +477,12 @@ class PlayerViewModel(
 
     fun chooseFit(mode: FitMode) {
         fitMode = mode
-        prefs.edit { putInt(KEY_FIT, mode.ordinal) }
+        PlayerPrefs.setFit(prefs, mode)
     }
 
     fun styleSubtitles(style: SubtitleStyle) {
-        subtitleStyle = SubtitleStyle(
-            scale = style.scale.coerceIn(SubtitleStyle.SCALES),
-            secondaryScale = style.secondaryScale.coerceIn(SubtitleStyle.SCALES),
-            lift = style.lift.coerceIn(SubtitleStyle.LIFTS),
-            shift = style.shift.coerceIn(SubtitleStyle.SHIFTS),
-        )
-        prefs.edit {
-            putFloat(KEY_SCALE, subtitleStyle.scale)
-            putFloat(KEY_SECONDARY_SCALE, subtitleStyle.secondaryScale)
-            putFloat(KEY_LIFT, subtitleStyle.lift)
-            putFloat(KEY_SHIFT, subtitleStyle.shift)
-        }
+        subtitleStyle = PlayerPrefs.setSubtitleStyle(prefs, style)
     }
-
-    private fun readSubtitleStyle() = SubtitleStyle(
-        scale = prefs.getFloat(KEY_SCALE, 1f).coerceIn(SubtitleStyle.SCALES),
-        secondaryScale = prefs.getFloat(KEY_SECONDARY_SCALE, 1f).coerceIn(SubtitleStyle.SCALES),
-        lift = prefs.getFloat(KEY_LIFT, 0f).coerceIn(SubtitleStyle.LIFTS),
-        shift = prefs.getFloat(KEY_SHIFT, 0f).coerceIn(SubtitleStyle.SHIFTS),
-    )
 
     /** [key] `null` turns the second track off. */
     fun chooseSecondary(key: String?) {
@@ -666,6 +650,8 @@ class PlayerViewModel(
         mediaFileId = file
         this.title = title
         this.subtitle = subtitle
+        decoderSwitched = false
+        decoders.softwareFirst = exo.decoder == ExoSettings.Decoder.Software
         next = null
         introEnd = null
         inCredits = false
@@ -785,6 +771,15 @@ class PlayerViewModel(
      * restarts. Get a new source and carry on, a few times a minute at most.
      */
     private fun recover(error: PlaybackException) {
+        if (!decoderSwitched && error.errorCode in DECODER_ERRORS) {
+            // A decoder that fails partway is past the start-up fallback. Try the other kind once;
+            // starting again rebuilds the decoders, and the address is still good.
+            decoderSwitched = true
+            decoders.softwareFirst = !decoders.softwareFirst
+            notice = if (decoders.softwareFirst) "硬解失败，已改用软解" else "软解失败，已改用硬解"
+            player.prepare()
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         while (recentRetries.isNotEmpty() && now - recentRetries.first() > RETRY_WINDOW_MS) recentRetries.removeFirst()
         if (recentRetries.size >= MAX_RETRIES) {
@@ -858,20 +853,20 @@ class PlayerViewModel(
         private const val TAG = "MeridianPlayer"
         val USER_AGENT = "Meridian-Android/${BuildConfig.VERSION_NAME}"
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-        private const val PREFS = "player"
-        private const val KEY_FIT = "fit_mode"
-        private const val KEY_LIFT = "subtitle_lift"
-        private const val KEY_SHIFT = "subtitle_shift"
-        private const val KEY_SCALE = "subtitle_scale"
-        private const val KEY_SECONDARY_SCALE = "subtitle_secondary_scale"
         private const val SIDECAR = "sidecar:"
         private const val SIDECAR_KEY = "s:"
         private const val EMBEDDED = "e:"
         private const val SUBTITLE_TICK_MS = 100L
         private const val DANMAKU_PREFETCH_MS = 20_000L
         private const val DANMAKU_RETRY_MS = 30_000L
-        private const val SEEK_STEP_MS = 10_000L
         private const val TICK_MS = 500L
+        private val DECODER_ERRORS = setOf(
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        )
         private const val PROGRESS_EVERY_MS = 10_000L
         private const val RETRY_WINDOW_MS = 60_000L
         private const val RETRY_DELAY_MS = 1_000L

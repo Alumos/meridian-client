@@ -31,13 +31,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -46,19 +44,15 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -467,62 +461,14 @@ private fun TrackChoices(vm: PlayerViewModel) {
         }
     }
     if (vm.textSelected != null || vm.secondarySelected != null) {
-        val style = vm.subtitleStyle
         Heading("字幕样式")
-        SliderRow("大小", style.scale, SubtitleStyle.SCALES, times(style.scale)) { vm.styleSubtitles(style.copy(scale = it)) }
-        SliderRow("副字幕大小", style.secondaryScale, SubtitleStyle.SCALES, times(style.secondaryScale)) {
-            vm.styleSubtitles(style.copy(secondaryScale = it))
-        }
-        SliderRow("上下", style.lift, SubtitleStyle.LIFTS, percent(style.lift)) { vm.styleSubtitles(style.copy(lift = it)) }
-        SliderRow("左右", style.shift, SubtitleStyle.SHIFTS, percent(style.shift, signed = true)) {
-            vm.styleSubtitles(style.copy(shift = it))
-        }
-        if (style != SubtitleStyle()) {
-            TextButton(onClick = { vm.styleSubtitles(SubtitleStyle()) }, modifier = Modifier.padding(horizontal = 12.dp)) {
-                Text("恢复默认")
-            }
-        }
+        SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles)
     }
 }
 
 @Composable
 private fun DanmakuChoices(vm: PlayerViewModel) {
-    val settings = vm.danmakuSettings
-    val set: (DanmakuSettings) -> Unit = vm::setDanmaku
-    SwitchRow("弹幕", settings.visible) { set(settings.copy(visible = it)) }
-    danmakuNote(vm.danmakuStatus)?.let { note ->
-        Text(
-            note,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-        )
-    }
-    if (!settings.visible) return
-    Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(settings.scroll, onClick = { set(settings.copy(scroll = !settings.scroll)) }, label = { Text("滚动") })
-        FilterChip(settings.atTop, onClick = { set(settings.copy(atTop = !settings.atTop)) }, label = { Text("顶部") })
-        FilterChip(settings.atBottom, onClick = { set(settings.copy(atBottom = !settings.atBottom)) }, label = { Text("底部") })
-    }
-    SliderRow("不透明度", settings.opacity, DanmakuSettings.OPACITIES, percent(settings.opacity)) { set(settings.copy(opacity = it)) }
-    SliderRow("字号", settings.size, DanmakuSettings.SIZES, percent(settings.size / DanmakuSettings().size)) {
-        set(settings.copy(size = it))
-    }
-    // Shorter crossing time is faster, so the slider runs the other way.
-    SliderRow(
-        "速度",
-        DanmakuSettings.SECONDS.endInclusive + DanmakuSettings.SECONDS.start - settings.seconds,
-        DanmakuSettings.SECONDS,
-        "%.1f 秒".format(settings.seconds),
-    ) { set(settings.copy(seconds = DanmakuSettings.SECONDS.endInclusive + DanmakuSettings.SECONDS.start - it)) }
-    SliderRow("顶部留白", settings.top, DanmakuSettings.TOPS, percent(settings.top)) { set(settings.copy(top = it)) }
-    SliderRow("显示区域", settings.area, DanmakuSettings.AREAS, percent(settings.area)) { set(settings.copy(area = it)) }
-    SwitchRow("防重叠", settings.antiOverlap) { set(settings.copy(antiOverlap = it)) }
-    if (settings.copy(visible = true) != DanmakuSettings()) {
-        TextButton(onClick = { set(DanmakuSettings()) }, modifier = Modifier.padding(horizontal = 12.dp)) {
-            Text("恢复默认")
-        }
-    }
+    DanmakuControls(vm.danmakuSettings, vm::setDanmaku, note = danmakuNote(vm.danmakuStatus))
 }
 
 private fun danmakuNote(status: String?): String? = when (status) {
@@ -530,50 +476,6 @@ private fun danmakuNote(status: String?): String? = when (status) {
     "busy" -> "弹幕来源暂时繁忙，稍后自动重试"
     "unavailable" -> "弹幕暂时取不到"
     else -> null
-}
-
-@Composable
-private fun SliderRow(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    shown: String,
-    onChange: (Float) -> Unit,
-) {
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(shown, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val state = remember(range) { SliderState(value.coerceIn(range), 0, range) }
-        // Follows the setting when it changes elsewhere, as when the defaults are put back.
-        SideEffect { if (state.value != value.coerceIn(range)) state.value = value.coerceIn(range) }
-        Slider(
-            state,
-            onValueChange = {
-                state.value = it
-                onChange(it)
-            },
-        )
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    ListItem(
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.toggleable(value = checked, onValueChange = onChange),
-    ) {
-        Text(label)
-    }
-}
-
-private fun times(value: Float) = "%.1f×".format(value)
-
-private fun percent(value: Float, signed: Boolean = false): String {
-    val n = (value * 100).roundToInt()
-    return if (signed && n > 0) "+$n%" else "$n%"
 }
 
 @Composable

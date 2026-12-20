@@ -70,10 +70,19 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 - **画面缩放**：`ContentFrame` 默认用 SurfaceView，`graphicsLayer` 的变换对它无效，所以缩放和平移改成给它一个放大或缩小、带偏移的布局框（`PictureLayout.pictureFrame`，0.5 到 4 倍，缩小后居中）。字幕和弹幕跟着画面的可见区域走。
 - **面板**：画质、字幕、倍速、画面、弹幕都在右侧滑出的面板里选。横屏下的 `ModalBottomSheet` 只能开到半高，还会把状态栏带出来，不要换回去。
 - **画中画**：`PlayerActivity` 是 `singleTask`，新的播放请求走 `onNewIntent`。播放中自动进小窗（Android 12 以上用 `setAutoEnterEnabled`，更早用 `onUserLeaveHint`），小窗的播放控制来自 MediaSession；小窗关闭时 finish。Lint 要求 `setAutoEnterEnabled`/`setSourceRectHint` 直接调用，不能包在变量里。
-- **偏好**：画面模式、字幕样式（`subtitle_scale`、`subtitle_secondary_scale`、`subtitle_lift`、`subtitle_shift`）和弹幕设置（`danmaku_*`）都存在 SharedPreferences `player` 里。
+- **播放内核**：现在只有 ExoPlayer，mpv 在设置页里置灰占位。ExoPlayer 的参数（`ExoSettings`，键名 `exo_*`）在打开播放器时读取，包括解码顺序、隧道播放、起播缓冲、预读上限（内存上限沿用 Media3 默认值）、音频直通、高精度输出。默认硬解优先，因为硬解的性能和功耗都更好。Media3 只在解码器初始化失败时换下一个，解码到一半出错接不住，所以 `recover` 在遇到解码类错误时，会把这次播放的解码顺序翻转一次（硬解改软解，或反过来）再 `prepare()`，不重新取直链；换集后恢复成设置里的顺序。
+- **偏好**：都存在 SharedPreferences `player` 里，键名和读写统一放在 `PlayerPrefs`：画面模式、快进快退步长（`seek_step_seconds`）、自动开启的字幕语言（`subtitle_language`）、字幕样式（`subtitle_*`）、弹幕设置（`danmaku_*`）。步长和字幕语言在打开播放器时读取。字幕样式和弹幕的调节控件（`SettingControls.kt`）由播放器面板和设置页共用，不要各写一份。
 
 **模拟器的限制**：模拟器的硬件 H.264 解码器（`c2.goldfish.h264.decoder`）经常不出首帧，或把画面画到错误的位置；换成软件解码器，屏幕也不刷新（只丢了几帧、位置照常推进，屏幕截图却一直是同一帧）。所以模拟器只能用来验证网络、续播、切换画质和界面，画面效果必须在真机上确认。
 
 ## 界面
 
-界面重在布局本身，不加多余的辅助标签和说明文字。电视端要支持方向键焦点，入口用 `LEANBACK_LAUNCHER`，横幅是 `res/drawable/tv_banner.xml`。
+界面重在布局本身，不加多余的辅助标签和说明文字。
+
+- **导航**：登录后有首页、片库、搜索、我的四个标签（`MeridianRoot`）。窗口宽度达到 medium（横屏手机、平板）时用侧栏，否则用底栏。每个标签用 `rememberDecoratedNavEntries` 维护自己的返回栈，切走后保留滚动位置和 ViewModel；显示时是「首页根部 + 当前标签的栈」，所以在其他标签的根部按返回会回到首页。再点一次当前标签会退回该标签的根部。详情、设置等页面压进当前标签的栈。
+- **底栏**：手机竖屏的底栏是悬浮在内容上的胶囊（`FloatingBar`），内容铺满全屏。它占的高度通过 `LocalBottomBar` 下发，每个可滚动列表的底部留白都要加上它，否则最后一行会被遮住；侧栏布局下它是 0。
+- **首页**：顶部是铺满的主视觉，取自 `hero_items`，竖屏用海报，宽屏用背景图，每 6 秒自动翻页，滚出屏幕时暂停。整页底色取自当前海报（Palette 取色，压低饱和度，深色和浅色主题分别固定明度），翻页时渐变过渡。主视觉滚走后，状态栏下补一层底色，避免时间压在内容上。下面依次是继续观看、接下来、媒体库卡片、最近添加、收藏和各媒体库的货架。卡片用文字色的半透明叠层，以便随页面着色。点媒体库卡片或货架标题会切到片库并选中该库（`libraryRequest`）。
+- **片库**：顶栏标题就是媒体库切换（列表取自 `cinema/home` 的 `libraries`），筛选条分全部、电影、剧集、动画、合集。选了「全部」以外的类型会清掉媒体库，选了媒体库会回到「全部」，和网页影院一致。作品和合集都用 `ui/common` 的 `Pager` 分页（每页 60），滚到离末尾 12 个时加载下一页；换筛选时旧请求的结果会被丢弃。
+- **搜索**：输入停顿 300 毫秒后同时查作品（`cinema/items?q=`，服务端按匹配度排序）和合集。合集通常比作品晚返回，插到顶部时网格要回到顶部，否则合集行会被顶出屏幕。
+- **海报**：`PosterTile` 右上角显示未看集数，右下角显示评分，网格按 112dp 自适应列数。
+- **我的**：只放账号卡片和分类入口，具体设置放在二级页（`SettingsPage`）。还没做的功能以置灰的入口占位，不加「敬请期待」之类的文字。退出登录时先清掉本地令牌，再调 `POST /auth/logout` 吊销服务端令牌；会话过期（401）只清本地。电视端要支持方向键焦点，入口用 `LEANBACK_LAUNCHER`，横幅是 `res/drawable/tv_banner.xml`。
