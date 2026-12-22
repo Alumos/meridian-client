@@ -23,7 +23,18 @@ data class PlaybackSession(
     /** `null` when the server cannot convert this file. */
     val transcode: TranscodeOffer? = null,
 ) {
+    /** A whole disc in one file, in which the film has to be found first. */
+    val isDiscImage: Boolean get() = playUrl.substringBefore('?').endsWith(".iso", ignoreCase = true)
+
     val video: MediaStream? get() = streams.firstOrNull { it.streamType == "video" }
+
+    /**
+     * The place, from 1, among the file's subtitle tracks of the one the server reads [subtitle]
+     * out of; `null` for a subtitle that is not part of the file.
+     */
+    fun embeddedOrdinal(subtitle: SessionSubtitle): Int? =
+        streams.filter { it.streamType == "subtitle" }.sortedBy { it.streamIndex }
+            .indexOfFirst { it.id == subtitle.id }.takeIf { it >= 0 }?.plus(1)
 
     /** Audio tracks in file order; a conversion picks one by [MediaStream.streamIndex]. */
     val audio: List<MediaStream> get() = streams.filter { it.streamType == "audio" }.sortedBy { it.streamIndex }

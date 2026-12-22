@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -12,16 +11,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,15 +25,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.CollectionSummary
 import app.meridian.client.api.ItemCard
@@ -50,6 +37,7 @@ import app.meridian.client.ui.common.CollectionTile
 import app.meridian.client.ui.common.PagedGrid
 import app.meridian.client.ui.common.Pager
 import app.meridian.client.ui.common.PosterTile
+import app.meridian.client.ui.common.SearchField
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
@@ -66,7 +54,6 @@ fun SearchScreen(
     onOpenCollection: (CollectionSummary) -> Unit,
 ) {
     val vm = viewModel(key = signedIn.session.token) { SearchViewModel(signedIn.client, onSessionExpired) }
-    val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     // Only the first visit opens the keyboard; coming back from a result keeps the list in view.
     var focused by rememberSaveable { mutableStateOf(false) }
@@ -78,33 +65,11 @@ fun SearchScreen(
     }
     Scaffold(
         topBar = {
-            TextField(
+            SearchField(
                 value = vm.query,
                 onValueChange = { vm.query = it },
-                placeholder = { Text("片名、原名") },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-                trailingIcon = {
-                    if (vm.query.isNotEmpty()) {
-                        IconButton(onClick = { vm.query = "" }) {
-                            Icon(painterResource(R.drawable.ic_close), contentDescription = "清空")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .focusRequester(focus),
+                placeholder = "片名、原名",
+                modifier = Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus),
             )
         },
     ) { padding ->

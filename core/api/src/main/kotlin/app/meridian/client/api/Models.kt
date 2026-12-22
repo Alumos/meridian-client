@@ -90,7 +90,10 @@ data class ItemCard(
     val isFavorite: Boolean = false,
     val contentRating: String? = null,
     val genreIds: List<Int> = emptyList(),
+    val metadataJson: ItemMetadata = ItemMetadata(),
 ) {
+    val logoPath: String? get() = metadataJson.logoSha
+
     val genres: List<String>
         get() = genreNames(genreIds)
 }

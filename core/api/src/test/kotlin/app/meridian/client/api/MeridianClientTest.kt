@@ -302,4 +302,29 @@ class MeridianClientTest {
         )
         assertThat(home.upNext.map { it.episodeId }).containsExactly("e2")
     }
+
+    @Test
+    fun `favourites are asked for by name and cards carry their title artwork`() = runTest {
+        var query = ""
+        val client = MeridianClient(
+            base,
+            MockEngine { request ->
+                query = request.url.encodedQuery
+                json("""{"data":{"items":[{"id":"m1","library_id":"l1","media_kind":"movie","title":"Film","metadata_json":{"logo_sha":"abc"}},
+                    {"id":"m2","library_id":"l1","media_kind":"movie","title":"Bare","metadata_json":{"logo_sha":null}}],"total":2},"request_id":"r"}""")
+            },
+        )
+        val page = client.items(favorites = true)
+        assertThat(query).contains("favorites=true")
+        assertThat(page.items.map { it.logoPath }).containsExactly("abc", null).inOrder()
+        client.items()
+        assertThat(query).doesNotContain("favorites")
+    }
+
+    @Test
+    fun `a picture track lists only what is known`() {
+        val full = MediaStream(0, "video", "hevc", width = 3840, height = 2160, frameRate = 23.976, codecProfile = "Main 10", bitDepth = 10, dynamicRange = "hdr10", dvProfile = 7)
+        assertThat(full.pictureFacts).containsExactly("HEVC Main 10", "3840 × 2160", "23.976 FPS", "10 bit", "HDR10", "Dolby Vision P7").inOrder()
+        assertThat(MediaStream(0, "video", "h264").pictureFacts).containsExactly("H.264")
+    }
 }

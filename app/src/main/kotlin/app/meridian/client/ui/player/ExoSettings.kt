@@ -13,7 +13,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 
-/** ExoPlayer's own settings; a player reads them when it is built. */
+/** ExoPlayer's settings, of which mpv follows [decoder] and [maxBufferMs]; a player reads them when it is built. */
 data class ExoSettings(
     val decoder: Decoder = Decoder.Hardware,
     val tunneling: Boolean = false,

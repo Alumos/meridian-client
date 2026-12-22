@@ -1,5 +1,9 @@
 package app.meridian.client.ui.home
 
+import androidx.compose.foundation.layout.widthIn
+import app.meridian.client.ui.common.LibraryCover
+import app.meridian.client.ui.common.TitleArt
+import app.meridian.client.api.formatClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -97,6 +101,8 @@ fun HomeScreen(
     onOpen: (itemId: String) -> Unit,
     onPlay: (fileId: String, title: String, subtitle: String?) -> Unit,
     onOpenLibrary: (libraryId: String) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenContinue: () -> Unit,
 ) {
     val vm = viewModel(key = signedIn.session.token) { HomeViewModel(signedIn.client, onSessionExpired) }
     // Coming back from the player or a detail page brings new progress.
@@ -116,7 +122,7 @@ fun HomeScreen(
             onRefresh = { vm.load(refresh = true) },
             modifier = Modifier.fillMaxSize(),
         ) {
-            HomeContent(state.home, signedIn, onOpen, onPlay, onOpenLibrary)
+            HomeContent(state.home, signedIn, onOpen, onPlay, onOpenLibrary, onOpenFavorites, onOpenContinue)
         }
     }
 }
@@ -128,6 +134,8 @@ private fun HomeContent(
     onOpen: (String) -> Unit,
     onPlay: (String, String, String?) -> Unit,
     onOpenLibrary: (String) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenContinue: () -> Unit,
 ) {
     val list = rememberLazyListState()
     val heroes = home.heroItems
@@ -158,12 +166,12 @@ private fun HomeContent(
         ) {
             item(key = "hero") {
                 if (heroes.isEmpty()) {
-                    Brand(Modifier.statusBarsPadding().padding(start = 20.dp, top = 12.dp))
+                    TopRow(onOpenFavorites)
                 } else {
-                    Hero(heroes, pager, portrait, heroHeight, background, heroInView, signedIn, onOpen)
+                    Hero(heroes, pager, portrait, heroHeight, background, heroInView, signedIn, onOpen, onOpenFavorites)
                 }
             }
-            shelves(home, signedIn, onOpen, onPlay, onOpenLibrary)
+            shelves(home, signedIn, onOpen, onPlay, onOpenLibrary, onOpenFavorites, onOpenContinue)
         }
         Box(
             Modifier
@@ -184,11 +192,13 @@ private fun LazyListScope.shelves(
     onOpen: (String) -> Unit,
     onPlay: (String, String, String?) -> Unit,
     onOpenLibrary: (String) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenContinue: () -> Unit,
 ) {
     if (home.continueWatching.isNotEmpty()) {
         item(key = "continue") {
-            Shelf("继续观看") {
-                items(home.continueWatching, key = { it.mediaFileId }) { ContinueCard(it, signedIn, onPlay) }
+            Shelf("继续观看", onMore = onOpenContinue) {
+                items(home.continueWatching, key = { it.mediaFileId }) { ContinueCard(it, signedIn, Modifier.width(LandscapeWidth), onPlay) }
             }
         }
     }
@@ -203,7 +213,7 @@ private fun LazyListScope.shelves(
     if (libraries.isNotEmpty()) {
         item(key = "libraries") {
             Shelf("媒体库") {
-                items(libraries, key = { it.libraryId }) { LibraryCard(it) { onOpenLibrary(it.libraryId) } }
+                items(libraries, key = { it.libraryId }) { LibraryCover(it, Modifier.width(240.dp)) { onOpenLibrary(it.libraryId) } }
             }
         }
     }
@@ -216,7 +226,7 @@ private fun LazyListScope.shelves(
     }
     if (home.favorites.isNotEmpty()) {
         item(key = "favorites") {
-            Shelf("收藏") {
+            Shelf("收藏", onMore = onOpenFavorites) {
                 items(home.favorites, key = { it.id }) { PosterTile(it, onOpen, Modifier.width(PosterWidth)) }
             }
         }
@@ -252,6 +262,7 @@ private fun Hero(
     inView: Boolean,
     signedIn: SignedInScope,
     onOpen: (String) -> Unit,
+    onOpenFavorites: () -> Unit,
 ) {
     LaunchedEffect(pager.settledPage, inView, items.size) {
         if (!inView || items.size < 2) return@LaunchedEffect
@@ -280,7 +291,7 @@ private fun Hero(
                 ),
             ),
         )
-        Brand(Modifier.statusBarsPadding().padding(start = 16.dp, top = 8.dp))
+        TopRow(onOpenFavorites)
         val current = items.getOrNull(pager.currentPage)
         if (current != null) {
             Column(
@@ -288,14 +299,21 @@ private fun Hero(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
+                TitleArt(
+                    current.logoPath,
                     current.title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                    MaterialTheme.colorScheme.onSurface,
+                    Modifier.widthIn(max = 280.dp).height(if (portrait) 84.dp else 64.dp),
+                ) {
+                    Text(
+                        current.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Facts(current)
                 current.overview?.takeIf { it.isNotBlank() }?.let {
                     Text(
@@ -355,6 +373,26 @@ private fun Dots(count: Int, current: Int) {
 }
 
 @Composable
+private fun TopRow(onOpenFavorites: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Brand(Modifier)
+        Surface(
+            onClick = onOpenFavorites,
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.35f),
+            contentColor = Color.White,
+            modifier = Modifier.size(44.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_favorite_filled), contentDescription = "收藏") }
+        }
+    }
+}
+
+@Composable
 private fun Brand(modifier: Modifier) {
     Surface(modifier = modifier, shape = CircleShape, color = Color.Black.copy(alpha = 0.35f), contentColor = Color.White) {
         Text(
@@ -364,75 +402,6 @@ private fun Brand(modifier: Modifier) {
         )
     }
 }
-
-/** A library as a card: its cover when it has one, else its name, size and a fan of three posters. */
-@Composable
-private fun LibraryCard(shelf: LibraryShelf, onClick: () -> Unit) {
-    val signedIn = LocalSignedIn.current
-    var covered by remember(shelf.libraryId) { mutableStateOf(false) }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        // A veil of the text colour, so the card takes on the page's tint instead of sitting on it in grey.
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-        modifier = Modifier.width(240.dp).aspectRatio(16f / 9f),
-    ) {
-        Box {
-            if (!covered) PosterFan(shelf)
-            AsyncImage(
-                model = signedIn.client.libraryCoverUrl(shelf.libraryId),
-                contentDescription = shelf.name,
-                imageLoader = signedIn.images,
-                contentScale = ContentScale.Crop,
-                onSuccess = { covered = true },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BoxScope.PosterFan(shelf: LibraryShelf) {
-    val signedIn = LocalSignedIn.current
-    Column(Modifier.align(Alignment.CenterStart).padding(start = 18.dp).width(100.dp)) {
-        Text(
-            shelf.name,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            "${shelf.totalItems} 部",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    val posters = shelf.items.mapNotNull { it.posterPath }.take(3)
-    Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(width = 118.dp, height = 112.dp)) {
-        // Back to front, each a little further right and turned the other way.
-        posters.indices.reversed().forEach { i ->
-            val place = posters.size - 1 - i
-            AsyncImage(
-                model = signedIn.client.imageUrl(posters[i], 185),
-                contentDescription = null,
-                imageLoader = signedIn.images,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = (place * 26).dp)
-                    .graphicsLayer { rotationZ = FanAngles[place.coerceAtMost(FanAngles.lastIndex)] }
-                    .shadow(4.dp, RoundedCornerShape(8.dp))
-                    .width(62.dp)
-                    .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            )
-        }
-    }
-}
-
-private val FanAngles = listOf(-10f, -3f, 6f)
 
 @Composable
 private fun Shelf(
@@ -468,25 +437,42 @@ private val PosterWidth = 128.dp
 private val CardShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
 
 @Composable
-private fun ContinueCard(item: ContinueWatching, signedIn: SignedInScope, onPlay: (String, String, String?) -> Unit) {
+internal fun ContinueCard(
+    item: ContinueWatching,
+    signedIn: SignedInScope,
+    modifier: Modifier,
+    onPlay: (String, String, String?) -> Unit,
+) {
     val subtitle = episodeLabel(item.seasonNumber, item.episodeNumber, item.episodeTitle)
     Column(
-        Modifier.width(LandscapeWidth).clip(CardShape).clickable { onPlay(item.mediaFileId, item.title, subtitle) },
+        modifier.clip(CardShape).clickable { onPlay(item.mediaFileId, item.title, subtitle) },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box {
             Artwork(
                 signedIn.client.imageUrl(item.stillPath ?: item.backdropPath, 600),
                 ratio = 16f / 9f,
-                width = LandscapeWidth,
+                modifier = Modifier.fillMaxWidth(),
             )
-            LinearProgressIndicator(
-                progress = { item.progress },
-                modifier = Modifier
+            Column(
+                Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(10.dp),
-            )
+                    .clip(MaterialTheme.shapes.large)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
+                    .padding(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (item.durationMs > 0) {
+                    Text(
+                        "${formatClock(item.positionMs.toInt()).ifEmpty { "0:00" }} / ${formatClock(item.durationMs.toInt())}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                    )
+                }
+                LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.fillMaxWidth())
+            }
         }
         CardText(item.title, subtitle)
     }
@@ -502,22 +488,21 @@ private fun NextUpCard(item: NextUp, signedIn: SignedInScope, onPlay: (String, S
         Artwork(
             signedIn.client.imageUrl(item.stillPath ?: item.backdropPath, 600),
             ratio = 16f / 9f,
-            width = LandscapeWidth,
+            modifier = Modifier.width(LandscapeWidth),
         )
         CardText(item.seriesTitle, subtitle)
     }
 }
 
 @Composable
-internal fun Artwork(url: String?, ratio: Float, width: Dp) {
+internal fun Artwork(url: String?, ratio: Float, modifier: Modifier) {
     val signedIn = LocalSignedIn.current
     AsyncImage(
         model = url,
         contentDescription = null,
         imageLoader = signedIn.images,
         contentScale = ContentScale.Crop,
-        modifier = Modifier
-            .width(width)
+        modifier = modifier
             .aspectRatio(ratio)
             .clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),

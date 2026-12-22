@@ -76,6 +76,9 @@ data class ItemDetail(
     fun subtitleTracks(fileId: String?): List<MediaStream> =
         streamsByFile[fileId].orEmpty().filter { it.streamType == "subtitle" }.sortedBy { it.streamIndex }
 
+    fun videoTracks(fileId: String?): List<MediaStream> =
+        streamsByFile[fileId].orEmpty().filter { it.streamType == "video" }.sortedBy { it.streamIndex }
+
     /** The star rating: TMDb, else Douban, like the home cards. */
     val rating: Float? get() = (item.ratingTmdb ?: item.ratingDouban)?.takeIf { it > 0 }
 
@@ -141,11 +144,12 @@ data class ItemRecord(
     val metadataJson: ItemMetadata = ItemMetadata(),
 ) {
     val collection: CollectionRef? get() = metadataJson.collection
+    val logoPath: String? get() = metadataJson.logoSha
 }
 
-/** The parts of the scraped metadata the client reads. */
+/** The parts of the scraped metadata the client reads; [logoSha] is the title drawn as artwork. */
 @Serializable
-data class ItemMetadata(val collection: CollectionRef? = null)
+data class ItemMetadata(val collection: CollectionRef? = null, val logoSha: String? = null)
 
 /** The film series (TMDb collection) a movie belongs to. */
 @Serializable
@@ -238,8 +242,16 @@ data class MediaStream(
     val height: Int? = null,
     val frameRate: Double? = null,
     val channels: Int? = null,
+    val codecProfile: String? = null,
+    val bitDepth: Int? = null,
+    val dynamicRange: String? = null,
+    val dvProfile: Int? = null,
     val isDefault: Boolean = false,
+    val id: String = "",
 ) {
+    /** Any kind of high dynamic range; the server names them `HDR10`, `HLG`, `DV HDR10` and so on. */
+    val isHdr: Boolean get() = dvProfile != null || !dynamicRange.isNullOrBlank() && !dynamicRange.equals("SDR", ignoreCase = true)
+
     /**
      * `日语 · AAC · 5.1`, with the track's own title in place of the language when it has one; a
      * title that is just the release's file name says nothing and is left out.
@@ -250,6 +262,17 @@ data class MediaStream(
             codecLabel(codecName),
             channels?.let(::channelLayout),
         ).joinToString(" · ").ifEmpty { "音轨 $streamIndex" }
+
+    /** A picture track's codec, size, frame rate, depth and dynamic range, each left out when unknown. */
+    val pictureFacts: List<String>
+        get() = listOfNotNull(
+            listOfNotNull(codecLabel(codecName), codecProfile?.trim()?.takeIf { it.isNotEmpty() }).joinToString(" ").ifEmpty { null },
+            if (width != null && height != null) "$width × $height" else null,
+            frameRate?.takeIf { it > 0 }?.let { frameRate(it) + " FPS" },
+            bitDepth?.takeIf { it > 0 }?.let { "$it bit" },
+            dynamicRange?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT),
+            dvProfile?.let { "Dolby Vision P$it" },
+        )
 }
 
 private val LANGUAGES = mapOf(
@@ -264,6 +287,7 @@ private val CODECS = mapOf(
     "subrip" to "SRT", "srt" to "SRT", "ass" to "ASS", "ssa" to "SSA", "webvtt" to "WebVTT",
     "mov_text" to "TX3G", "hdmv_pgs_subtitle" to "PGS", "dvd_subtitle" to "VobSub", "dvb_subtitle" to "DVB",
     "eac3" to "E-AC3", "ac3" to "AC3", "truehd" to "TrueHD", "dts" to "DTS", "aac" to "AAC",
+    "h264" to "H.264", "hevc" to "HEVC", "av1" to "AV1", "vp9" to "VP9", "mpeg2video" to "MPEG-2",
     "flac" to "FLAC", "opus" to "Opus", "mp3" to "MP3", "vorbis" to "Vorbis",
 )
 
@@ -276,7 +300,7 @@ private fun looksLikeFileName(title: String): Boolean =
 
 fun languageName(code: String?): String? {
     val key = code?.lowercase()?.substringBefore('-')?.takeIf { it.isNotBlank() && it != "und" } ?: return null
-    return LANGUAGES[key] ?: key
+    return LANGUAGES[key] ?: Locale.forLanguageTag(key).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE).ifBlank { key }
 }
 
 private fun channelLayout(channels: Int): String = when (channels) {

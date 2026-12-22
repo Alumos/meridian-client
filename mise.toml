@@ -19,6 +19,10 @@ _.path = [
 description = "下载并安装 Android SDK（会接受 Android SDK 许可协议）"
 run = "scripts/setup-sdk.sh"
 
+[tasks.libmpv]
+description = "从官方源码编译 LGPL 版 libmpv（mpv 内核；没有它也能构建，只是不带 mpv）"
+run = "scripts/build-libmpv.sh"
+
 [tasks.apk]
 description = "构建 debug APK（arm64-v8a、armeabi-v7a 和通用包）"
 run = "./gradlew :app:assembleDebug"

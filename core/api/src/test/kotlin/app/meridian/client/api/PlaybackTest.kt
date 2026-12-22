@@ -172,6 +172,17 @@ class PlaybackTest {
     }
 
     @Test
+    fun `a subtitle the server reads out of the file is told apart from a file next to it`() {
+        val session = MeridianJson.decodeFromString<PlaybackSession>(
+            """{"media_file_id":"f1","media_item_id":"i1","play_url":"/play/t/x.mkv",
+            "streams":[{"id":"v","stream_index":0,"stream_type":"video"},
+              {"id":"zh","stream_index":4,"stream_type":"subtitle"},{"id":"en","stream_index":3,"stream_type":"subtitle"}],
+            "subtitles":[{"id":"file","url":"/a"},{"id":"zh","url":"/b"},{"id":"en","url":"/c"}]}""",
+        )
+        assertThat(session.subtitles.map(session::embeddedOrdinal)).containsExactly(null, 2, 1).inOrder()
+    }
+
+    @Test
     fun `session reads sidecar subtitles, skip markers and audio tracks`() {
         val session = MeridianJson.decodeFromString<PlaybackSession>(
             """{"media_file_id":"f","media_item_id":"i","episode_id":"e","play_url":"/play/t/x.mkv",

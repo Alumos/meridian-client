@@ -3,9 +3,11 @@ package app.meridian.client
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import android.util.LruCache
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.data.Session
 import app.meridian.client.data.SessionStore
+import app.meridian.client.ui.theme.AppLook
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.gif.AnimatedImageDecoder
@@ -13,6 +15,7 @@ import coil3.gif.GifDecoder
 import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
+import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +40,11 @@ class AppContainer(private val context: Context) {
 
     /** Outlives screens: last progress reports and closing conversions after the player is gone. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val look = AppLook(context)
+
+    /** Subtitle translations made so far, by language, model and text. */
+    val translations = LruCache<String, String>(8_000)
 
     private var current: SignedInScope? = null
 
@@ -67,6 +75,15 @@ class SignedInScope(context: Context, val session: Session) {
         .crossfade(true)
         .build()
 
+    /** For artwork on other hosts, such as TMDB: these requests must not carry the token. */
+    val outsideImages: ImageLoader = run {
+        val http = HttpClient(OkHttp.create())
+        ImageLoader.Builder(context)
+            .components { add(KtorNetworkFetcherFactory(httpClient = { http })) }
+            .crossfade(true)
+            .build()
+    }
+
     /**
      * For the player. The token goes only to this server's `/api/` paths (converted playlists and
      * segments); `/play/...` is signed on its own and redirects to drive CDNs that must not see it.
@@ -89,6 +106,7 @@ class SignedInScope(context: Context, val session: Session) {
 
     fun close() {
         images.shutdown()
+        outsideImages.shutdown()
         client.close()
         playerHttp.dispatcher.executorService.shutdown()
         playerHttp.connectionPool.evictAll()

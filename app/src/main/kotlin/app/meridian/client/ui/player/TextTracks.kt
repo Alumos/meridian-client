@@ -66,6 +66,10 @@ class TimedLines {
         return showing
     }
 
+    /** Lines showing at any time in `[fromMs, toMs]`, by when they start. */
+    @Synchronized
+    fun between(fromMs: Long, toMs: Long): List<TimedLine> = lines.filter { it.endMs > fromMs && it.startMs <= toMs }
+
     @get:Synchronized
     val size: Int get() = lines.size
 
@@ -90,11 +94,9 @@ internal fun CuesWithTiming.toLines(): List<TimedLine> {
     }
 }
 
-/** Reads a whole WebVTT file, as the server serves every sidecar. */
-internal fun parseWebVtt(bytes: ByteArray): TimedLines {
-    val lines = TimedLines()
+/** Adds the lines of a WebVTT file, as the server serves every sidecar, to [lines]. */
+internal fun parseWebVtt(bytes: ByteArray, lines: TimedLines) {
     WebvttParser().parse(bytes, SubtitleParser.OutputOptions.allCues()) { lines.add(it.toLines()) }
-    return lines
 }
 
 /**

@@ -34,6 +34,8 @@ class PictureLayoutTest {
         assertThat(cropped.visibleOn(w, h)).isEqualTo(Frame(0f, 0f, 2400f, 1080f))
         val fitted = pictureFrame(w, h, film, FitMode.Fit)!!
         assertThat(fitted.visibleOn(w, h)).isEqualTo(fitted)
+        assertThat(cropped.hiddenBelow(h)).isEqualTo(0.1f)
+        assertThat(fitted.hiddenBelow(h)).isEqualTo(0f)
     }
 
     @Test
