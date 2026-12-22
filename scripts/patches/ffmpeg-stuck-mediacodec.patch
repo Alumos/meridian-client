@@ -1,0 +1,63 @@
+diff --git a/libavcodec/mediacodecdec.c b/libavcodec/mediacodecdec.c
+index 0551370..a2df561 100644
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -31,6 +31,7 @@
+ #include "libavutil/opt.h"
+ #include "libavutil/intreadwrite.h"
+ #include "libavutil/pixfmt.h"
++#include "libavutil/time.h"
+ #include "libavutil/internal.h"
+ 
+ #include "avcodec.h"
+@@ -46,6 +47,8 @@
+ #include "mediacodec_wrapper.h"
+ #include "mediacodecdec_common.h"
+ 
++#define STUCK_TIMEOUT_US 3000000
++
+ typedef struct MediaCodecContext {
+ 
+     AVClass *avclass;
+@@ -54,6 +57,9 @@ typedef struct MediaCodecContext {
+ 
+     AVPacket buffered_pkt;
+ 
++    /* When the codec began to neither take input nor give output, or 0 */
++    int64_t stuck_since;
++
+     int delay_flush;
+     int amlogic_mpeg2_api23_workaround;
+ 
+@@ -521,10 +527,22 @@ static int mediacodec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+                  * return EAGAIN, which violate the design.
+                  */
+                 if (ff_AMediaCodec_infoTryAgainLater(s->ctx->codec, index) &&
+-                    ret == AVERROR(EAGAIN))
++                    ret == AVERROR(EAGAIN)) {
++                    /* Some codecs stay that way for good, without an error. */
++                    int64_t now = av_gettime_relative();
++                    if (!s->stuck_since)
++                        s->stuck_since = now;
++                    if (now - s->stuck_since > STUCK_TIMEOUT_US) {
++                        av_log(avctx, AV_LOG_ERROR, "Codec is stuck\n");
++                        return AVERROR_EXTERNAL;
++                    }
++                    av_usleep(1000);
+                     continue;
++                }
++                s->stuck_since = 0;
+                 return ret;
+             }
++            s->stuck_since = 0;
+             s->ctx->current_input_buffer = index;
+         }
+ 
+@@ -576,6 +594,7 @@ static void mediacodec_decode_flush(AVCodecContext *avctx)
+     MediaCodecContext *s = avctx->priv_data;
+ 
+     av_packet_unref(&s->buffered_pkt);
++    s->stuck_since = 0;
+ 
+     ff_mediacodec_dec_flush(avctx, s->ctx);
+ }

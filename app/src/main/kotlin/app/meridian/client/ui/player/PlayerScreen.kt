@@ -1,7 +1,9 @@
 package app.meridian.client.ui.player
 
+import android.media.AudioManager
 import android.view.accessibility.CaptioningManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,7 +11,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -57,16 +59,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -75,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.C
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
@@ -82,12 +89,14 @@ import androidx.media3.ui.compose.material3.buttons.PlayPauseButton
 import androidx.media3.ui.compose.material3.buttons.SeekBackButton
 import androidx.media3.ui.compose.material3.buttons.SeekForwardButton
 import androidx.media3.ui.compose.material3.indicator.DurationText
+import androidx.media3.ui.compose.material3.indicator.RemainingDurationText
 import androidx.media3.ui.compose.material3.indicator.PositionText
 import androidx.media3.ui.compose.material3.indicator.ProgressSlider
 import app.meridian.client.R
 import app.meridian.client.api.Tier
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class Sheet { Quality, Tracks, Speed, Picture, Danmaku }
 
@@ -102,13 +111,56 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
     val picture = pictureFrame(screen.width.toFloat(), screen.height.toFloat(), vm.aspect, vm.fitMode, zoom, panX, panY)
+    val hidden = picture?.hiddenBelow(screen.height.toFloat()) ?: 0f
+    LaunchedEffect(hidden) { vm.pictureHidden(hidden) }
+    var hint by remember { mutableStateOf<GestureHint?>(null) }
+    val gestures = rememberGestures(
+        vm = vm,
+        width = { screen.width.toFloat() },
+        height = { screen.height.toFloat() },
+        enlarged = { zoom > 1f },
+        onTap = { controls = !controls },
+        onHint = { hint = it },
+        currentHint = { hint },
+        onTransform = { pan, gestureZoom ->
+            val scaled = (zoom * gestureZoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
+            pictureFrame(
+                screen.width.toFloat(),
+                screen.height.toFloat(),
+                vm.aspect,
+                vm.fitMode,
+                scaled,
+                panX + pan.x,
+                panY + pan.y,
+            )?.let { moved ->
+                zoom = scaled
+                panX = moved.left + moved.width / 2 - screen.width / 2f
+                panY = moved.top + moved.height / 2 - screen.height / 2f
+            }
+        },
+    )
 
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.player.pause() }
+    var leftPlaying by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        leftPlaying = vm.player.playWhenReady
+        vm.player.pause()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (leftPlaying && vm.options.playOnReturn) vm.player.play()
+        leftPlaying = false
+    }
     LaunchedEffect(controls, vm.playing, sheet) {
-        if (controls && vm.playing && sheet == null) {
-            delay(HIDE_CONTROLS_MS)
+        if (controls && vm.playing && sheet == null && vm.options.hideSeconds > 0) {
+            delay(vm.options.hideSeconds * 1_000L)
             controls = false
         }
+    }
+    // Short waits, as after most seeks, are not worth a flash of the indicator.
+    val busy = (vm.switching || vm.buffering) && vm.failure == null
+    var waiting by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        if (busy) delay(400)
+        waiting = busy
     }
     LaunchedEffect(vm.notice) {
         vm.notice?.let {
@@ -125,27 +177,11 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
                     .fillMaxSize()
                     .background(Color.Black)
                     .onSizeChanged { screen = it }
-                    .pointerInput(inPip) {
-                        if (inPip) return@pointerInput
-                        // Two fingers scale the picture, one moves an enlarged one around.
-                        detectTransformGestures { _, pan, gestureZoom, _ ->
-                            val moved = pictureFrame(
-                                size.width.toFloat(),
-                                size.height.toFloat(),
-                                vm.aspect,
-                                vm.fitMode,
-                                (zoom * gestureZoom).coerceIn(MIN_ZOOM, MAX_ZOOM),
-                                panX + pan.x,
-                                panY + pan.y,
-                            ) ?: return@detectTransformGestures
-                            zoom = (zoom * gestureZoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                            panX = moved.left + moved.width / 2 - size.width / 2f
-                            panY = moved.top + moved.height / 2 - size.height / 2f
-                        }
-                    }
+                    // For keys and accessibility; touches are taken by the detector inside it.
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                         controls = !controls
-                    },
+                    }
+                    .pointerInput(inPip) { if (!inPip) detectPlayerGestures(gestures) },
             ) {
                 // Sized and placed by hand rather than scaled: the picture is a SurfaceView, which
                 // ignores Compose's layer transforms.
@@ -158,13 +194,17 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
                 if (!inPip) DanmakuLayer(vm, Modifier.placeAt(onScreen))
                 Subtitles(vm, onScreen?.let { it.width / it.height } ?: (16f / 9f), Modifier.placeAt(onScreen))
 
-                if (vm.switching) LoadingIndicator(Modifier.align(Alignment.Center))
+                if (waiting) LoadingIndicator(Modifier.align(Alignment.Center).size(72.dp))
 
                 if (!inPip) {
                     AnimatedVisibility(controls && vm.failure == null, enter = fadeIn(), exit = fadeOut()) {
                         Controls(vm, onBack, onSheet = { sheet = it })
                     }
                     SkipButton(vm, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = 120.dp))
+                }
+
+                if (!inPip) {
+                    hint?.let { GestureHintPill(it, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)) }
                 }
 
                 vm.failure?.let { message ->
@@ -207,6 +247,116 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
                 confirmButton = { TextButton(onClick = { vm.confirm(tier) }) { Text("继续") } },
                 dismissButton = { TextButton(onClick = vm::dismissConfirm) { Text("取消") } },
             )
+        }
+    }
+}
+
+/** Turns gestures into playback, volume and brightness changes; the settings are read when the player opens. */
+@Composable
+private fun rememberGestures(
+    vm: PlayerViewModel,
+    width: () -> Float,
+    height: () -> Float,
+    enlarged: () -> Boolean,
+    onTap: () -> Unit,
+    onHint: (GestureHint?) -> Unit,
+    currentHint: () -> GestureHint?,
+    onTransform: (pan: Offset, zoom: Float) -> Unit,
+): GestureHandler {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    return remember(vm) {
+        val settings = GestureSettings.read(PlayerPrefs.of(context))
+        val audio = context.getSystemService(AudioManager::class.java)
+        object : GestureHandler {
+            private var from = 0L
+            private var target = 0L
+            private var level = 0f
+
+            override fun tap() = onTap()
+
+            override fun doubleTap(x: Float) {
+                val player = vm.player
+                if (settings.haptics) haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                when {
+                    settings.doubleTapSeek && x < width() / 3 -> {
+                        player.seekBack()
+                        flash(GestureHint.Label(R.drawable.ic_fast_rewind, "${vm.options.rewindSeconds} 秒"))
+                    }
+                    settings.doubleTapSeek && x > width() * 2 / 3 -> {
+                        player.seekForward()
+                        flash(GestureHint.Label(R.drawable.ic_fast_forward, "${vm.options.forwardSeconds} 秒"))
+                    }
+                    player.playWhenReady -> player.pause()
+                    else -> player.play()
+                }
+            }
+
+            override fun holdStart(): Boolean {
+                if (settings.holdSpeed == 0f || !vm.player.isPlaying) return false
+                if (settings.haptics) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                vm.player.setPlaybackSpeed(settings.holdSpeed)
+                onHint(GestureHint.Label(R.drawable.ic_speed, speedLabel(settings.holdSpeed)))
+                return true
+            }
+
+            override fun holdEnd() {
+                vm.player.setPlaybackSpeed(vm.speed)
+                onHint(null)
+            }
+
+            override fun dragStart(start: Offset, moved: Offset): DragKind? {
+                val kind = dragKind(start.x, width(), moved.x, moved.y, enlarged(), settings) ?: return null
+                when (kind) {
+                    DragKind.Seek -> {
+                        if (vm.player.duration == C.TIME_UNSET || !vm.player.isCurrentMediaItemSeekable) return null
+                        from = vm.player.currentPosition
+                        target = from
+                    }
+                    DragKind.Brightness -> level = activity?.brightness() ?: return null
+                    DragKind.Volume -> level = audio.mediaVolume()
+                    DragKind.Pan -> Unit
+                }
+                return kind
+            }
+
+            override fun drag(kind: DragKind, change: Offset, total: Offset) {
+                when (kind) {
+                    DragKind.Seek -> {
+                        val duration = vm.player.duration.coerceAtLeast(0L)
+                        target = swipeTarget(from, duration, total.x, width())
+                        onHint(GestureHint.Seek(target, from, duration))
+                    }
+                    DragKind.Brightness -> {
+                        level = (level - change.y / height()).coerceIn(0f, 1f)
+                        activity?.setBrightness(level)
+                        onHint(GestureHint.Level(R.drawable.ic_brightness, level))
+                    }
+                    DragKind.Volume -> {
+                        level = (level - change.y / height()).coerceIn(0f, 1f)
+                        audio.setMediaVolume(level)
+                        onHint(GestureHint.Level(R.drawable.ic_volume, level))
+                    }
+                    DragKind.Pan -> onTransform(change, 1f)
+                }
+            }
+
+            override fun dragEnd(kind: DragKind, completed: Boolean) {
+                if (kind == DragKind.Seek && completed && target != from) vm.player.seekTo(target)
+                onHint(null)
+            }
+
+            override fun transform(pan: Offset, zoom: Float) = onTransform(pan, zoom)
+
+            private fun flash(shown: GestureHint) {
+                onHint(shown)
+                scope.launch {
+                    delay(HINT_MS)
+                    if (currentHint() === shown) onHint(null)
+                }
+            }
         }
     }
 }
@@ -263,7 +413,7 @@ private fun Controls(vm: PlayerViewModel, onBack: () -> Unit, onSheet: (Sheet) -
                 Spacer(Modifier.width(12.dp))
                 ProgressSlider(player, Modifier.weight(1f))
                 Spacer(Modifier.width(12.dp))
-                DurationText(player)
+                if (vm.options.showRemaining) RemainingDurationText(player) else DurationText(player)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { onSheet(Sheet.Speed) }) {
@@ -413,6 +563,16 @@ private fun BoxScope.SidePanel(sheet: Sheet?, vm: PlayerViewModel, onFit: (FitMo
                             onDismiss()
                             onFit(mode)
                         }
+                    }.also {
+                        if (vm.quality == Quality.Original && Kernel.has(Kernel.Mpv)) {
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                            Kernel.entries.forEach { kernel ->
+                                Choice(kernel.label, selected = kernel == vm.kernel) {
+                                    onDismiss()
+                                    vm.chooseKernel(kernel)
+                                }
+                            }
+                        }
                     }
                     Sheet.Danmaku -> DanmakuChoices(vm)
                     null -> Unit
@@ -445,6 +605,7 @@ private fun TrackChoices(vm: PlayerViewModel) {
         }
     }
     Heading("字幕")
+    if (vm.textSelected != null) SwitchRow("AI 翻译", vm.translating, vm::translate)
     Choice("关闭", selected = vm.textSelected == null) { vm.chooseText(null) }
     vm.textChoices.forEach { choice ->
         Choice(choice.label, selected = choice.key == vm.textSelected) {
@@ -516,7 +677,7 @@ private fun qualityLabel(quality: Quality) = when (quality) {
 
 private fun tierText(tier: Tier) = "${tier.label}  ·  ${"%.1f".format(tier.defaultKbps / 1000f)} Mbps"
 
-private fun speedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"
+internal fun speedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"
 
-private const val HIDE_CONTROLS_MS = 3_500L
+private const val HINT_MS = 600L
 private val PANEL_WIDTH = 380.dp

@@ -17,6 +17,7 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 
 - 首次：`mise install`（Temurin 17），再 `mise run setup-sdk`（下载并校验 cmdline-tools，安装 platform-tools、android-36、android-37.1、build-tools 36.0.0）；
 - 构建：`mise run apk`，产物在 `app/build/outputs/apk/debug/`，按 ABI 拆成 `arm64-v8a`、`armeabi-v7a` 和 `universal` 三个包；
+- mpv 内核：`mise run libmpv` 从官方源码编译 libmpv（首次会下载 NDK，每个 ABI 约 1 分半），产物在 `~/.cache/meridian-client/libmpv/jniLibs`，由 `app/build.gradle.kts` 打进包里。没跑过也能构建，只是应用里没有 mpv；容器构建目前就是这样；
 - 检查：`mise run check`（单元测试 + Lint，Lint 必须零问题）；
 - 模拟器：`android --no-metrics emulator create medium_phone` 建机，`android --no-metrics emulator start medium_phone` 启动，`adb install -r` 安装；AVD 放在 `ANDROID_AVD_HOME`；
 - 卸载：`rm -rf ~/.cache/meridian-client`，再 `mise uninstall java@temurin-17`。
@@ -25,7 +26,11 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 
 ## 容器构建
 
-`mise run build-image` 构建 `docker/android-build.Dockerfile`（`linux/amd64`：Linux 版 aapt2 只有 x86_64），`mise run docker-apk` 在容器里跑 Gradle，缓存在 Docker 卷 `meridian-client-gradle`。用于 CI 或不想在本机装 SDK 的场合。
+`mise run build-image` 构建 `docker/android-build.Dockerfile`（`linux/amd64`：Linux 版 aapt2 只有 x86_64），`mise run docker-apk` 在容器里跑 Gradle，缓存在 Docker 卷 `meridian-client-gradle`。用于不想在本机装 SDK 的场合。
+
+## GitHub Actions
+
+`.github/workflows/build.yml` 在推送到 `main`、提交 PR 或手动触发时运行：编译 libmpv（按脚本、补丁和 `native/` 的内容缓存），跑单元测试和 Lint，打三个 debug 包并作为构建产物上传。Action 固定到提交号，升级时连同后面的版本注释一起改。每次运行的 debug 签名都不同，装 CI 的包之前要先卸载旧包。
 
 ## 版本约束
 
@@ -43,9 +48,9 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 
 ## 播放器
 
-播放器用 Media3。思路可以参考 CineIsle（Apache-2.0），但不引入 GPL 代码（`nextlib`、jellyfin-androidtv 等）。libmpv 放到 v2 再定，前提是先核实来源。
+有 ExoPlayer（Media3）和 mpv 两个内核，界面和 ViewModel 只认 Media3 的 `Player` 接口。思路可以参考 CineIsle（Apache-2.0），但不引入 GPL 代码（`nextlib`、jellyfin-androidtv、`dev.jdtech.mpv:libmpv` 等）。
 
-- `PlayerActivity` 横屏全屏，旋转时不重建；`PlayerViewModel` 持有 ExoPlayer；
+- `PlayerActivity` 横屏全屏，旋转时不重建；`PlayerViewModel` 持有当前内核；
 - **原画**：每次都先 `POST /playback/{id}/session` 拿签名地址 `/play/{token}/…`（有效期 6 小时）。Media3 每次拖动都会重新请求这个地址，由 Meridian 重新 302 到网盘直链；
 - **画质**：选档位时调 `POST /playback/{id}/transcode`，从当前位置开始转码，再改播 HLS；切回原始时重新取一次原画地址，并 `DELETE` 掉转码会话。服务端返回 `TRANSCODE_CONFIRM`（不在家）时弹窗确认，确认后带 `confirmed=true` 重发；
 - **令牌**：只由 `SignedInScope.playerHttp` 的拦截器附加，而且只发给本服务器的 `/api/` 路径。`/play` 跳转到网盘 CDN 时绝不能带上令牌；
@@ -54,7 +59,7 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 - **进度**：播放中每 10 秒上报一次，暂停和播完时各报一次，退出时带 `stopped=true`（`last_client = "android"`）；
 - **Lint**：Media3 的 Compose UI 和 OkHttp 数据源标记为 `UnstableApi`，在 `app/lint.xml` 里统一启用，不在调用处逐个加注解；
 - **调试**：debug 版会挂 `EventLogger`，用 `adb logcat -s EventLogger MeridianPlayer` 查看。
-- **音轨与字幕**：内嵌轨道由 ExoPlayer 读取，会话返回的外挂字幕（服务端统一转成 WebVTT）作为 `SubtitleConfiguration` 挂上去。选择记在 ViewModel 里，按 `s:<id>`/`e:<序号>` 匹配，换集或换画质后重新应用；转码时换音轨要带 `audio_stream_index` 重新转码。
+- **音轨与字幕**：播原画时，内嵌轨道由播放器读取，服务端对同一批内嵌字幕的副本不再列出；转码时没有内嵌轨道，字幕改由服务端逐步提取（响应带 `X-Subtitle-Pending` 时按 `?at=<秒>` 继续轮询）。同一条字幕在两种情况下的键相同（`e:<序号>`）。会话返回的外挂字幕（服务端统一转成 WebVTT）作为 `SubtitleConfiguration` 挂上去。选择记在 ViewModel 里，按 `s:<id>`/`e:<序号>` 匹配，换集或换画质后重新应用；转码时换音轨要带 `audio_stream_index` 重新转码。
 - **字幕渲染**：`ContentFrame` 不画字幕，所以上面叠一层 media3-ui 的 `SubtitleView`。系统没开字幕样式时用白字黑描边、透明底，开了才跟随系统；`setUserDefaultStyle()` 在关闭状态下会给出黑底框。
 - **字幕排版**（`CueLayout.arrangeCues`，有单元测试）：
   - 只调整对白，即画面下半部分的行和没有指定位置的行；上半部分的特效字、歌词不动。
@@ -64,25 +69,44 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
   - 外挂字幕和服务端的 AI 字幕轨：整份 VTT 下载下来解析。
   - 内封字幕：ExoPlayer 同一时间只能选一条字幕轨，所以用 `TextTap` 包住解封装器工厂，旁听所有内封字幕轨已经解析好的数据（`application/x-media3-cues`，按 `Format.id` 区分），比播放进度最多提前一个缓冲区的长度。不要把它换回直接用 `DefaultExtractorsFactory`。
   - 副字幕放在底部对白的上方；换集后按名称重新匹配。
+- **AI 字幕翻译**（`SubtitleTranslation`、`:core:api` 的 `SubtitleTranslator`）：客户端直接请求用户填的 OpenAI 兼容接口，不经过服务端。按播放位置提前翻译一段（默认 3 分钟），当前位置优先；内嵌字幕能提前多少取决于播放器的缓冲。图形字幕没有文字，翻译不了。API Key 加密后存在本机，不写日志。
 - **弹幕**（`DanmakuField` 负责排车道，`DanmakuLayer` 负责绘制）：
   - 规则和网页端一致：两分钟一个窗口，剩 20 秒时预取下一个窗口；`busy` 时 30 秒后重试，`unmatched`/`disabled` 时停止请求；拖动后重新铺满屏幕。
   - 整层统一设置透明度，描边和填充都按不透明画。填充那一遍必须显式传 `drawStyle = Fill`：`TextLayoutResult` 会记住上一次的描边设置，不传的话字会变成空心。
 - **画面缩放**：`ContentFrame` 默认用 SurfaceView，`graphicsLayer` 的变换对它无效，所以缩放和平移改成给它一个放大或缩小、带偏移的布局框（`PictureLayout.pictureFrame`，0.5 到 4 倍，缩小后居中）。字幕和弹幕跟着画面的可见区域走。
+- **手势**（`PlayerGestures.kt`，归类和落点有单元测试）：横滑调进度（滑满一屏 2 分钟，松手才跳转），左侧竖滑调亮度（只改播放器窗口，退出后恢复），右侧竖滑调音量，双击中间暂停或播放、两侧快退快进，长按临时倍速，双指缩放；画面放大后单指改为平移。所有手势由一个检测器统一处理，不要拆成多个 `pointerInput`，否则滑动会同时触发单击。距屏幕边缘 24dp 内开始的滑动留给系统。开关存在 `gesture_*`，打开播放器时读取。
 - **面板**：画质、字幕、倍速、画面、弹幕都在右侧滑出的面板里选。横屏下的 `ModalBottomSheet` 只能开到半高，还会把状态栏带出来，不要换回去。
 - **画中画**：`PlayerActivity` 是 `singleTask`，新的播放请求走 `onNewIntent`。播放中自动进小窗（Android 12 以上用 `setAutoEnterEnabled`，更早用 `onUserLeaveHint`），小窗的播放控制来自 MediaSession；小窗关闭时 finish。Lint 要求 `setAutoEnterEnabled`/`setSourceRectHint` 直接调用，不能包在变量里。
-- **播放内核**：现在只有 ExoPlayer，mpv 在设置页里置灰占位。ExoPlayer 的参数（`ExoSettings`，键名 `exo_*`）在打开播放器时读取，包括解码顺序、隧道播放、起播缓冲、预读上限（内存上限沿用 Media3 默认值）、音频直通、高精度输出。默认硬解优先，因为硬解的性能和功耗都更好。Media3 只在解码器初始化失败时换下一个，解码到一半出错接不住，所以 `recover` 在遇到解码类错误时，会把这次播放的解码顺序翻转一次（硬解改软解，或反过来）再 `prepare()`，不重新取直链；换集后恢复成设置里的顺序。
-- **偏好**：都存在 SharedPreferences `player` 里，键名和读写统一放在 `PlayerPrefs`：画面模式、快进快退步长（`seek_step_seconds`）、自动开启的字幕语言（`subtitle_language`）、字幕样式（`subtitle_*`）、弹幕设置（`danmaku_*`）。步长和字幕语言在打开播放器时读取。字幕样式和弹幕的调节控件（`SettingControls.kt`）由播放器面板和设置页共用，不要各写一份。
+- **两个内核**（`Kernel.kt`，选择规则有单元测试）：
+  - **选择**：自动时默认 ExoPlayer，因为系统解码直接上屏，最省电，HDR 也由屏幕原样显示。这几种情况用 mpv：原盘；杜比视界 Profile 5 而设备没有对应解码器（否则偏绿偏紫）；HDR 片源而屏幕不支持 HDR（由 mpv 映射成 SDR）。设置里可以固定一个，播放器「画面」面板可以临时换。转码画质一律用 ExoPlayer。
+  - **互为备份**：`stepIn` 在当前内核放不了时，从当前位置换到另一个，每个文件只换一次。网络类错误（2000 到 2999）先按原内核重试。ExoPlayer 遇到解码类错误时，先把软硬解顺序翻转一次再 `prepare()`（Media3 只在解码器初始化失败时自己换），还不行才换内核。
+  - **设置**：键名沿用 `exo_*`。解码方式和预读上限两个内核都用；起播缓冲、音频直通、高精度输出、隧道播放只对 ExoPlayer 有效，设置页里单独成组。默认硬解优先。
+- **换源**：一律走 `changeSource`，新的会取消旧的。设置新片源前必须先 `player.stop()`，否则 ExoPlayer 会跨分辨率复用解码器，新旧画面交替，看起来一直在闪。
+- **mpv 的接法**（`mpv/`、`native/mpv_jni.c`）：
+  - `MpvPlayer` 把 mpv 包成 `SimpleBasePlayer`。取流不走 FFmpeg 的网络（编译时已关闭），由 `MpvSources` 用应用自己的数据源提供，所以令牌规则对两个内核一样；
+  - 事件按 mpv 的播放项编号认文件，不要改回比对地址：文件失败得太快时地址已经读不到，错误会丢；
+  - 画面的绑定和释放在单独的线程上做，主线程最多等 2 秒。主线程上不要同步调用 `MpvLib.get`/`set`；
+  - 文字字幕交给应用画（和 ExoPlayer 共用样式），没开翻译时 ASS 特效字幕由 mpv 画，图形字幕总是由 mpv 画。裁切或放大时画面底边在屏幕外，`Frame.hiddenBelow` 算出的比例会加到 `sub-pos` 上，否则字幕会被切掉；
+  - `scripts/patches/ffmpeg-stuck-mediacodec.patch`：FFmpeg 在硬件解码器卡死时会无限等待，补丁加了 3 秒时限，mpv 随后自己改用软解。
+- **libmpv 的许可**：mpv 以 `-Dgpl=false` 编译，FFmpeg 不开 GPL 和 nonfree（脚本会检查），合起来是 LGPL-2.1。升级或增加库时要同步 `Licenses.kt` 和 `assets/licenses/`。
+- **原盘**（`disc/`，有单元测试）：服务端给的播放地址以 `.iso` 结尾时，客户端自己读 UDF（含蓝光的元数据分区），从 MPLS 里挑主影片，多段拼成一部；DVD 取最大的一组 VOB。轨道语言写在播放列表里，按 PID 对应。有版权加密的盘会直接提示。`BDMV`/`VIDEO_TS` 文件夹形式服务端不入库，所以放不了；ISO 也不能转码。Media3 会把蓝光 LPCM 音轨（类型 0x80）当成 MPEG-2 视频而打不开，这时会退回 mpv。
+- **偏好**：都存在 SharedPreferences `player` 里，读写放在 `PlayerPrefs`、`PlayerOptions`（续播、自动下一集、跳过片头片尾、画中画、快进快退步长、控制栏）和各自的设置类：画面模式、自动开启的字幕语言（`subtitle_language`）、字幕样式（`subtitle_*`）、弹幕设置（`danmaku_*`）。步长和字幕语言在打开播放器时读取。字幕样式和弹幕的调节控件（`SettingControls.kt`）由播放器面板和设置页共用，不要各写一份。
 
-**模拟器的限制**：模拟器的硬件 H.264 解码器（`c2.goldfish.h264.decoder`）经常不出首帧，或把画面画到错误的位置；换成软件解码器，屏幕也不刷新（只丢了几帧、位置照常推进，屏幕截图却一直是同一帧）。所以模拟器只能用来验证网络、续播、切换画质和界面，画面效果必须在真机上确认。
+**模拟器的限制**：mpv 的硬解在模拟器上一定卡死（几秒后自动改软解），要测 mpv 就把解码方式设成软解。模拟器的硬件 H.264 解码器（`c2.goldfish.h264.decoder`）经常不出首帧，或把画面画到错误的位置；换成软件解码器，屏幕也不刷新（只丢了几帧、位置照常推进，屏幕截图却一直是同一帧）。所以模拟器只能用来验证网络、续播、切换画质和界面，画面效果必须在真机上确认。
 
 ## 界面
 
 界面重在布局本身，不加多余的辅助标签和说明文字。
 
-- **导航**：登录后有首页、片库、搜索、我的四个标签（`MeridianRoot`）。窗口宽度达到 medium（横屏手机、平板）时用侧栏，否则用底栏。每个标签用 `rememberDecoratedNavEntries` 维护自己的返回栈，切走后保留滚动位置和 ViewModel；显示时是「首页根部 + 当前标签的栈」，所以在其他标签的根部按返回会回到首页。再点一次当前标签会退回该标签的根部。详情、设置等页面压进当前标签的栈。
+- **导航**：登录后有首页、片库、发现、搜索、我的五个标签（`MeridianRoot`）。窗口宽度达到 medium（横屏手机、平板）时用侧栏，否则用底栏。每个标签用 `rememberDecoratedNavEntries` 维护自己的返回栈，切走后保留滚动位置和 ViewModel；显示时是「首页根部 + 当前标签的栈」，所以在其他标签的根部按返回会回到首页。再点一次当前标签会退回该标签的根部。详情、设置等页面压进当前标签的栈。
+- **转场**（`PageTransitions.kt`）：同一标签内进入和返回都是整页横向滑动，下层轻微视差并压暗；手势返回用线性进度跟手，从右边缘滑则反向。切换标签只做短淡入淡出，`Scene.tab()` 用来区分两者。不要去掉 `predictivePopTransitionSpec`：Navigation 3 的默认效果是把页面直角缩到 70%。压进栈的页面底色必须不透明，包括加载状态，否则滑动时会露出下层。
 - **底栏**：手机竖屏的底栏是悬浮在内容上的胶囊（`FloatingBar`），内容铺满全屏。它占的高度通过 `LocalBottomBar` 下发，每个可滚动列表的底部留白都要加上它，否则最后一行会被遮住；侧栏布局下它是 0。
-- **首页**：顶部是铺满的主视觉，取自 `hero_items`，竖屏用海报，宽屏用背景图，每 6 秒自动翻页，滚出屏幕时暂停。整页底色取自当前海报（Palette 取色，压低饱和度，深色和浅色主题分别固定明度），翻页时渐变过渡。主视觉滚走后，状态栏下补一层底色，避免时间压在内容上。下面依次是继续观看、接下来、媒体库卡片、最近添加、收藏和各媒体库的货架。媒体库卡片是 16:9，优先显示服务端的媒体库封面（`/libraries/{id}/cover`，可能是 GIF 动图，上面已经画了库名）；没有封面（404）时显示库名、作品数和三张扇形海报。卡片底色用文字色的半透明叠层，以便随页面着色。点媒体库卡片或货架标题会切到片库并选中该库（`libraryRequest`）。
-- **片库**：顶栏标题就是媒体库切换（列表取自 `cinema/home` 的 `libraries`），筛选条分全部、电影、剧集、动画、合集。选了「全部」以外的类型会清掉媒体库，选了媒体库会回到「全部」，和网页影院一致。作品和合集都用 `ui/common` 的 `Pager` 分页（每页 60），滚到离末尾 12 个时加载下一页；换筛选时旧请求的结果会被丢弃。
+- **首页**：顶部是铺满的主视觉，取自 `hero_items`，竖屏用海报，宽屏用背景图，每 6 秒自动翻页，滚出屏幕时暂停。整页底色取自当前海报（Palette 取色，压低饱和度，深色和浅色主题分别固定明度），翻页时渐变过渡。主视觉滚走后，状态栏下补一层底色，避免时间压在内容上。下面依次是继续观看、接下来、媒体库卡片、最近添加、收藏和各媒体库的货架。媒体库卡片是 16:9，优先显示服务端的媒体库封面（`/libraries/{id}/cover`，可能是 GIF 动图，上面已经画了库名）；没有封面（404）时显示库名、作品数和三张扇形海报。卡片底色用文字色的半透明叠层，以便随页面着色。点媒体库卡片或货架标题会进入该库的作品列表。
+- **片名 Logo**（`ui/common/TitleArt.kt`）：首页主视觉和详情页优先显示 `metadata_json.logo_sha` 指向的艺术字，没有或加载失败时显示文字片名。几乎只有一种灰度的 Logo（纯白、纯黑）会染成文字色，否则白字在浅色主题的浅底上看不见；带颜色或带描边的保持原样。
+- **收藏**：首页右上角的心形按钮和「收藏」一排的标题都进入 `FavoritesScreen`（`cinema/items?favorites=true`）。回到这一页时用 `Pager.refresh()` 重新读第一页，旧列表留到新结果返回。
+- **片库**：标签根部是媒体库封面的两列 16:9 网格（`LibrariesScreen`），点进去是作品列表（`BrowseRoute`，右上角按钮打开全部作品，顶栏标题可以切换媒体库）。筛选条分全部、电影、剧集、动画、合集。作品和合集都用 `ui/common` 的 `Pager` 分页（每页 60），滚到离末尾 12 个时加载下一页；换筛选时旧请求的结果会被丢弃。
+- **继续观看**：首页那一排用 `cinema/home`，服务端固定最多 12 条；完整列表（`ContinueScreen`）改用服务端的 Emby 兼容接口，同一个令牌，条数由客户端指定。详情页的类似作品也来自 Emby 兼容接口。
+- **发现**（`ui/discover/`）：片单、订阅、日历、求片四栏，搜索框也接受分享链接；从作品进入资源列表后可以入库、秒传、转存。站外图片用不带令牌的 `outsideImages` 加载，不要换成默认的图片加载器。
 - **搜索**：输入停顿 300 毫秒后同时查作品（`cinema/items?q=`，服务端按匹配度排序）和合集。合集通常比作品晚返回，插到顶部时网格要回到顶部，否则合集行会被顶出屏幕。
 - **图片缓存**：Coil 按服务端的 `Cache-Control` 和 ETag 缓存（`CacheControlCacheStrategy`）。海报一年内不变，媒体库封面 5 分钟后回服务端确认，换了封面能及时更新。Coil 3 默认不看缓存头，不要去掉这个设置。动图解码在 Android 9 以上用 `AnimatedImageDecoder`，更早的系统用 `GifDecoder`。
 - **海报**：`PosterTile` 右上角显示未看集数，右下角显示评分，网格按 112dp 自适应列数。
@@ -90,6 +114,7 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
   - **剧集**：季下拉、跳到首集和末集，超过 10 集时按每 10 集分段（超过 100 集时每 50 集），横向卡片一开始就停在播放按钮对应的那一集，并给它加框。单集长按可以标记已看或未看。
   - **操作**：收藏先改界面，服务端拒绝就改回来；已看对电影只标主文件，对剧集标整部（`POST /playback/{id}/played` 不带 `media_file_id`）。电影属于合集（`metadata_json.collection`）时列出库里同系列的其他作品。超级管理员（`/auth/me` 的 `role` 为 `super_admin`）的「⋯」里有片头片尾，按全剧或单季保存跳过规则，全部填 0 就是删除。
   - **音轨和字幕**：已看、收藏旁边的耳机按钮（文件有多条音轨或带内封字幕时才出现）可以在播放前选择播放按钮对应文件的音轨和内封字幕（自动、关闭或某一条）。外挂字幕要等建立播放会话后才知道，所以只能在播放器里选，不能为了列字幕而提前创建会话。选择以 `TrackPick` 通过 Intent 交给 `PlayerActivity`，播放器在新片源开始前写入 `wantedAudio`/`wantedText`，「关闭」直接禁用字幕轨，换集时沿用。音轨按 `streamIndex` 排序后的序号，对应 ExoPlayer 的第几条音轨；内封字幕的序号从 1 开始，对应播放器里的 `e:N`。
+  - **媒体信息**：页面底部按视频、音频、字幕列出播放按钮对应文件的轨道，每张卡片最多 6 条，多出的只显示数量。
   - **轨道名称**：`MediaStream.label` 是「语言或标题 · 编码 · 声道」，编码用常见叫法（SRT、PGS、E-AC3、TrueHD）。很多文件把发布名写进轨道标题，这种像文件名的标题会被忽略。
   - **日期**：服务端的 `time::Date` 序列化成 `[年, 一年中的第几天]`（例如 `air_date`），不是字符串，用 `readDate` 解析。
-- **我的**：只放账号卡片和分类入口，具体设置放在二级页（`SettingsPage`）。还没做的功能以置灰的入口占位，不加「敬请期待」之类的文字。退出登录时先清掉本地令牌，再调 `POST /auth/logout` 吊销服务端令牌；会话过期（401）只清本地。电视端要支持方向键焦点，入口用 `LEANBACK_LAUNCHER`，横幅是 `res/drawable/tv_banner.xml`。
+- **我的**：只放账号卡片和分类入口，每个入口是彩色图标加标题，具体设置放在二级页（`SettingsPage`）。还没做的功能以置灰的入口占位，不加「敬请期待」之类的文字。退出登录时先清掉本地令牌，再调 `POST /auth/logout` 吊销服务端令牌；会话过期（401）只清本地。电视端要支持方向键焦点，入口用 `LEANBACK_LAUNCHER`，横幅是 `res/drawable/tv_banner.xml`。

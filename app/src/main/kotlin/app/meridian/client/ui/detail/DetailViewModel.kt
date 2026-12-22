@@ -10,6 +10,7 @@ import app.meridian.client.api.ItemDetail
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.SkipRule
+import app.meridian.client.api.similar
 import app.meridian.client.ui.player.TrackPick
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -35,6 +36,10 @@ class DetailViewModel(
     var collectionItems by mutableStateOf<List<ItemCard>>(emptyList())
         private set
 
+    /** Works in the library that share genres or cast with this one. */
+    var similar by mutableStateOf<List<ItemCard>>(emptyList())
+        private set
+
     var isAdmin by mutableStateOf(false)
         private set
 
@@ -56,6 +61,7 @@ class DetailViewModel(
 
     init {
         load()
+        viewModelScope.launch { similar = runCatching { client.similar(itemId) }.getOrDefault(emptyList()) }
         viewModelScope.launch { isAdmin = runCatching { client.me().isAdmin }.getOrDefault(false) }
     }
 

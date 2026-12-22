@@ -5,6 +5,10 @@ internal data class Frame(val left: Float, val top: Float, val width: Float, val
     val right: Float get() = left + width
     val bottom: Float get() = top + height
 
+    /** How much of this frame's height is past the bottom of a screen of [screenHeight], from 0 to 1. */
+    fun hiddenBelow(screenHeight: Float): Float =
+        if (height <= 0f) 0f else ((bottom - screenHeight) / height).coerceIn(0f, 1f)
+
     /** The part of this frame inside a screen of [screenWidth] × [screenHeight]. */
     fun visibleOn(screenWidth: Float, screenHeight: Float): Frame {
         val l = left.coerceAtLeast(0f)

@@ -39,7 +39,7 @@ data class SignedIn(val user: SessionUser, val token: String)
 class MeridianClient(
     val baseUrl: String,
     engine: HttpClientEngine,
-    private val token: String? = null,
+    internal val token: String? = null,
 ) : AutoCloseable {
 
     val http: HttpClient = HttpClient(engine) {
@@ -86,6 +86,7 @@ class MeridianClient(
         mediaKind: String? = null,
         query: String? = null,
         sort: ItemSort = ItemSort.Updated,
+        favorites: Boolean = false,
         offset: Int = 0,
         limit: Int = PAGE_SIZE,
     ): ItemPage = unwrap(
@@ -93,6 +94,7 @@ class MeridianClient(
             libraryId?.let { parameter("library_id", it) }
             mediaKind?.let { parameter("media_kind", it) }
             query?.trim()?.takeIf { it.isNotEmpty() }?.let { parameter("q", it) }
+            if (favorites) parameter("favorites", true)
             parameter("sort", sort.wire)
             parameter("offset", offset)
             parameter("limit", limit)
@@ -229,7 +231,7 @@ class MeridianClient(
 
     override fun close() = http.close()
 
-    private suspend inline fun <reified T> unwrap(response: HttpResponse): T {
+    internal suspend inline fun <reified T> unwrap(response: HttpResponse): T {
         if (response.status.isSuccess()) return response.body<Envelope<T>>().data
         val problem = runCatching { response.body<Problem>() }.getOrNull()
         val message = problem?.detail?.takeIf { it.isNotBlank() }

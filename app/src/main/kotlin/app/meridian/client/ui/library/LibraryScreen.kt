@@ -20,7 +20,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,20 +67,17 @@ fun LibraryScreen(
     onSessionExpired: () -> Unit,
     onOpen: (String) -> Unit,
     onOpenCollection: (CollectionSummary) -> Unit,
-    request: String?,
-    onRequestHandled: () -> Unit,
+    libraryId: String?,
+    onBack: () -> Unit,
 ) {
-    val vm = viewModel(key = signedIn.session.token) { LibraryViewModel(signedIn.client, onSessionExpired) }
-    LaunchedEffect(request) {
-        if (request != null) {
-            vm.chooseLibrary(request)
-            onRequestHandled()
-        }
-    }
+    val vm = viewModel(key = signedIn.session.token) { LibraryViewModel(signedIn.client, libraryId, onSessionExpired) }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { LibraryPicker(vm) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回") }
+                },
                 actions = { if (vm.kind != Kind.Collections) SortMenu(vm.sort, vm::chooseSort) },
             )
         },
@@ -124,12 +120,12 @@ private fun LibraryPicker(vm: LibraryViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = if (choosable) Modifier.clickable { open = true } else Modifier,
         ) {
-            Text(current?.name ?: "片库", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(current?.name ?: "全部作品", maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (choosable) Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = "选择媒体库")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
-                text = { Text("全部媒体库") },
+                text = { Text("全部作品") },
                 trailingIcon = { RadioButton(selected = vm.libraryId == null, onClick = null) },
                 onClick = {
                     open = false
@@ -170,10 +166,10 @@ private fun SortMenu(sort: ItemSort, onPick: (ItemSort) -> Unit) {
     }
 }
 
-class LibraryViewModel(private val client: MeridianClient, onSessionExpired: () -> Unit) : ViewModel() {
+class LibraryViewModel(private val client: MeridianClient, library: String?, onSessionExpired: () -> Unit) : ViewModel() {
     var libraries by mutableStateOf<List<LibraryShelf>>(emptyList())
         private set
-    var libraryId by mutableStateOf<String?>(null)
+    var libraryId by mutableStateOf(library)
         private set
     var kind by mutableStateOf(Kind.All)
         private set

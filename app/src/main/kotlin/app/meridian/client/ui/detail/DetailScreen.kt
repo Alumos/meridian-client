@@ -105,6 +105,7 @@ import app.meridian.client.api.parseClock
 import app.meridian.client.ui.LocalBottomBar
 import app.meridian.client.ui.common.PosterTile
 import app.meridian.client.ui.common.Star
+import app.meridian.client.ui.common.TitleArt
 import app.meridian.client.ui.common.rememberSeed
 import app.meridian.client.ui.common.tinted
 import app.meridian.client.ui.home.episodeLabel
@@ -135,7 +136,8 @@ fun DetailScreen(
     var editingSkips by rememberSaveable { mutableStateOf(false) }
     var pickingTracks by rememberSaveable { mutableStateOf(false) }
     val ready = vm.state as? DetailState.Ready
-    Box(Modifier.fillMaxSize()) {
+    // Opaque while loading too: it slides over the page it was opened from.
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         when (val state = vm.state) {
             DetailState.Loading -> LoadingIndicator(Modifier.align(Alignment.Center))
             is DetailState.Failed -> Column(
@@ -246,7 +248,7 @@ private fun DetailContent(
                 bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + LocalBottomBar.current + 32.dp,
             ),
         ) {
-            item(key = "hero") { Hero(item.title, artwork, heroHeight, background, signedIn) }
+            item(key = "hero") { Hero(item.title, item.logoPath, artwork, heroHeight, background, signedIn) }
             item(key = "summary") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Summary(detail, target, vm, onPlay, onPickTracks)
@@ -273,6 +275,16 @@ private fun DetailContent(
                     }
                 }
             }
+            if (vm.similar.isNotEmpty()) {
+                item(key = "similar") {
+                    Section("类似作品") {
+                        items(vm.similar, key = { it.id }) { PosterTile(it, onOpen, Modifier.width(112.dp)) }
+                    }
+                }
+            }
+            if (detail.videoTracks(target?.mediaFileId).isNotEmpty()) {
+                item(key = "media") { MediaInfo(detail, target?.mediaFileId) }
+            }
         }
         // Behind the status bar and the round buttons once the artwork is gone, so neither sits on text.
         Box(
@@ -286,7 +298,7 @@ private fun DetailContent(
 }
 
 @Composable
-private fun Hero(title: String, artwork: String?, height: Dp, background: Color, signedIn: SignedInScope) {
+private fun Hero(title: String, logo: String?, artwork: String?, height: Dp, background: Color, signedIn: SignedInScope) {
     Box(Modifier.fillMaxWidth().height(height)) {
         AsyncImage(
             model = artwork,
@@ -306,15 +318,18 @@ private fun Hero(title: String, artwork: String?, height: Dp, background: Color,
                 ),
             ),
         )
-        Text(
-            title,
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 4.dp),
-        )
+        Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 4.dp)) {
+            TitleArt(logo, title, MaterialTheme.colorScheme.onSurface, Modifier.widthIn(max = 300.dp).height(minOf(96.dp, height * 0.3f))) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -651,6 +666,41 @@ private fun Section(title: String, onMore: (() -> Unit)? = null, content: LazyLi
         )
     }
 }
+
+/** The tracks inside the file the play button starts, one card per kind. */
+@Composable
+private fun MediaInfo(detail: ItemDetail, file: String?) {
+    val cards = listOf(
+        Triple("视频", R.drawable.ic_play, detail.videoTracks(file).map { it.pictureFacts.joinToString("\n") }),
+        Triple("音频", R.drawable.ic_headphones, detail.audioTracks(file).map { it.label }),
+        Triple("字幕", R.drawable.ic_subtitles, detail.subtitleTracks(file).map { it.label }),
+    ).filter { it.third.isNotEmpty() }
+    Section("媒体信息") {
+        items(cards, key = { it.first }) { (name, icon, lines) ->
+            Column(
+                Modifier
+                    .width(236.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+                    Text(name, style = MaterialTheme.typography.titleSmall)
+                }
+                lines.take(MAX_TRACK_LINES).forEach {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (lines.size > MAX_TRACK_LINES) {
+                    Text("+${lines.size - MAX_TRACK_LINES}", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+private const val MAX_TRACK_LINES = 6
 
 @Composable
 private fun Cast(detail: ItemDetail, signedIn: SignedInScope) {

@@ -90,15 +90,27 @@ class Pager<T>(
     }
 
     fun more() {
-        if (loading || done) return
+        if (!loading && !done) fetch(items)
+    }
+
+    /** Changes items in place, after an action on one of them. */
+    fun update(change: (T) -> T) {
+        items = items.map(change)
+    }
+
+    /** Reads the first page again, keeping the list on screen until it arrives. */
+    fun refresh() = fetch(emptyList())
+
+    /** Loads the page after [kept] and shows both. */
+    private fun fetch(kept: List<T>) {
         val mine = ++generation
         loading = true
         error = null
         scope.launch {
             try {
-                val (page, count) = load(items.size)
+                val (page, count) = load(kept.size)
                 if (mine != generation) return@launch
-                items = items + page
+                items = kept + page
                 // A short page means the server has no more, whatever the count said.
                 total = if (page.isEmpty()) items.size.toLong() else count
             } catch (e: CancellationException) {
@@ -125,6 +137,7 @@ fun <T> PagedGrid(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     empty: String? = null,
     state: LazyGridState = rememberLazyGridState(),
+    columns: GridCells = GridCells.Adaptive(112.dp),
     header: LazyGridScope.() -> Unit = {},
     tile: @Composable (T) -> Unit,
 ) {
@@ -137,7 +150,7 @@ fun <T> PagedGrid(
     LaunchedEffect(nearEnd, pager.items.size) { if (nearEnd && pager.items.isNotEmpty()) pager.more() }
     Box(modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(112.dp),
+            columns = columns,
             state = state,
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -205,7 +218,7 @@ fun CollectionTile(collection: CollectionSummary, onOpen: (CollectionSummary) ->
     )
 }
 
-private val TileShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+internal val TileShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
 
 @Composable
 private fun Tile(
@@ -251,7 +264,7 @@ private fun Tile(
 
 /** Light text on a dark scrim, readable over any artwork. */
 @Composable
-private fun Badge(text: String, modifier: Modifier, round: Boolean) {
+internal fun Badge(text: String, modifier: Modifier, round: Boolean) {
     Text(
         text,
         style = MaterialTheme.typography.labelMedium,

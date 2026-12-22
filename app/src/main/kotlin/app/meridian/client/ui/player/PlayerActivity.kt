@@ -4,6 +4,7 @@ import android.app.PictureInPictureParams
 import android.app.PictureInPictureUiState
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -45,6 +46,7 @@ class PlayerActivity : ComponentActivity() {
     private var request by mutableStateOf<Request?>(null)
     private var inPip by mutableStateOf(false)
     private var pipPlaying = false
+    private var autoPip = true
     private var pipAspect: Float? = null
     private val pipSupported by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
@@ -61,6 +63,11 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
+        // The manifest keeps it landscape; the viewer may let it turn with the phone.
+        val options = PlayerOptions.read(PlayerPrefs.of(this))
+        autoPip = options.autoPip
+        if (options.rotate) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+
         val first = intent.toRequest() ?: run {
             finish()
             return
@@ -76,7 +83,7 @@ class PlayerActivity : ComponentActivity() {
                     else -> {
                         val signedIn = container.signedIn(current)
                         val vm = viewModel(key = "player@${current.token.hashCode()}") {
-                            PlayerViewModel(application, signedIn, container.appScope, first.fileId, first.title, first.subtitle)
+                            PlayerViewModel(application, signedIn, container, first.fileId, first.title, first.subtitle)
                         }
                         LaunchedEffect(request) { request?.let { vm.play(it.fileId, it.title, it.subtitle, it.tracks) } }
                         LaunchedEffect(vm.playing, vm.aspect) { updatePip(vm.playing, vm.aspect) }
@@ -96,7 +103,7 @@ class PlayerActivity : ComponentActivity() {
     /** Before Android 12 the window has to be asked for; later ones enter it on their own. */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (pipSupported && pipPlaying && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (pipSupported && autoPip && pipPlaying && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             enterPictureInPictureMode(pipParams())
         }
     }
@@ -130,7 +137,7 @@ class PlayerActivity : ComponentActivity() {
         }
         // Only while playing: a paused film stays put when the viewer leaves.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (pipPlaying) builder.setAutoEnterEnabled(true) else builder.setAutoEnterEnabled(false)
+            if (pipPlaying && autoPip) builder.setAutoEnterEnabled(true) else builder.setAutoEnterEnabled(false)
         }
         return builder.build()
     }

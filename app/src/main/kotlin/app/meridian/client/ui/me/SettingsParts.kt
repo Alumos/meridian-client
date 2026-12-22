@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -24,6 +27,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -36,9 +43,9 @@ import app.meridian.client.ui.LocalBottomBar
 
 /** A centered column no wider than a phone, so tablets keep short lines. */
 @Composable
-internal fun SettingsColumn(padding: PaddingValues, content: LazyListScope.() -> Unit) {
+internal fun SettingsColumn(padding: PaddingValues, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp),
+        modifier = modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -104,19 +111,19 @@ internal fun Setting(
     }
 }
 
-/** A row opening a page: tinted icon, title and an arrow; without [onClick] it shows dimmed. */
+/** A row opening a page: white icon on a square of [color], title and an arrow; without [onClick] it shows dimmed. */
 @Composable
-internal fun Entry(title: String, @DrawableRes icon: Int, tint: Pair<Color, Color>, onClick: (() -> Unit)?) {
+internal fun Entry(title: String, @DrawableRes icon: Int, color: Color, onClick: (() -> Unit)?) {
     Setting(
         title,
         enabled = onClick != null,
         onClick = onClick,
         leading = {
             Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(tint.first),
+                Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(color),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(icon), contentDescription = null, tint = tint.second, modifier = Modifier.size(20.dp))
+                Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
         },
         trailing = if (onClick != null) {
@@ -127,25 +134,36 @@ internal fun Entry(title: String, @DrawableRes icon: Int, tint: Pair<Color, Colo
     )
 }
 
+/** A setting with several values: the current one at the end of the row, the rest in a menu; [closed] ones show dimmed. */
 @Composable
-internal fun Option(title: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    Setting(title, enabled = enabled, onClick = onClick, trailing = { RadioButton(selected = selected, onClick = null) })
+internal fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, closed: Set<T> = emptySet(), onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Setting(title, onClick = { open = true }) {
+        Box {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Value(options.firstOrNull { it.first == value }?.second.orEmpty())
+                Icon(painterResource(R.drawable.ic_unfold), contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                options.forEach { (option, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        enabled = option !in closed,
+                        trailingIcon = { RadioButton(selected = option == value, onClick = null, enabled = option !in closed) },
+                        onClick = {
+                            open = false
+                            onPick(option)
+                        },
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
 internal fun Toggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Setting(title, onClick = { onChange(!checked) }, trailing = { Switch(checked = checked, onCheckedChange = null) })
-}
-
-/** A plain row leading to another page; without [onClick] it shows dimmed. */
-@Composable
-internal fun Link(title: String, onClick: (() -> Unit)?) {
-    Setting(
-        title,
-        enabled = onClick != null,
-        onClick = onClick,
-        trailing = onClick?.let { { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null) } },
-    )
 }
 
 @Composable

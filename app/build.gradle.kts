@@ -30,6 +30,11 @@ android {
         }
     }
 
+    // libmpv, once `mise run libmpv` has built it; without it the app has ExoPlayer only.
+    sourceSets.named("main") {
+        jniLibs.directories.add("${System.getenv("MERIDIAN_CLIENT_CACHE") ?: "${System.getProperty("user.home")}/.cache/meridian-client"}/libmpv/jniLibs")
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

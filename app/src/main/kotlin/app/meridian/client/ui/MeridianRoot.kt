@@ -42,16 +42,25 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.NavigationEvent
 import androidx.window.core.layout.WindowSizeClass
 import app.meridian.client.AppContainer
 import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.CollectionSummary
+import app.meridian.client.api.DiscoverItem
 import app.meridian.client.data.Session
 import app.meridian.client.ui.detail.DetailScreen
+import app.meridian.client.ui.discover.DiscoverScreen
+import app.meridian.client.ui.discover.ReleasesScreen
+import app.meridian.client.ui.discover.ShareScreen
 import app.meridian.client.ui.home.HomeScreen
 import app.meridian.client.ui.library.CollectionScreen
+import app.meridian.client.ui.library.ContinueScreen
+import app.meridian.client.ui.library.FavoritesScreen
+import app.meridian.client.ui.library.LibrariesScreen
 import app.meridian.client.ui.library.LibraryScreen
 import app.meridian.client.ui.login.LoginScreen
 import app.meridian.client.ui.me.MeScreen
@@ -72,6 +81,15 @@ data object HomeRoute : NavKey
 data object LibraryRoute : NavKey
 
 @Serializable
+data object DiscoverRoute : NavKey
+
+@Serializable
+data class ReleasesRoute(val item: DiscoverItem) : NavKey
+
+@Serializable
+data class ShareRoute(val link: String, val code: String? = null, val accountId: String? = null) : NavKey
+
+@Serializable
 data object SearchRoute : NavKey
 
 @Serializable
@@ -84,12 +102,23 @@ data class DetailRoute(val itemId: String) : NavKey
 data class CollectionRoute(val tmdbId: Long, val name: String) : NavKey
 
 @Serializable
+data object FavoritesRoute : NavKey
+
+@Serializable
+data object ContinueRoute : NavKey
+
+/** Works of one library, or of all when [libraryId] is `null`. */
+@Serializable
+data class BrowseRoute(val libraryId: String?) : NavKey
+
+@Serializable
 data class SettingsRoute(val page: SettingsPage) : NavKey
 
 /** Top-level destinations; each keeps its own back stack. */
 private enum class Tab(val label: String, val root: NavKey, @DrawableRes val icon: Int, @DrawableRes val selectedIcon: Int) {
     Home("首页", HomeRoute, R.drawable.ic_home, R.drawable.ic_home_filled),
     Library("片库", LibraryRoute, R.drawable.ic_library, R.drawable.ic_library_filled),
+    Discover("发现", DiscoverRoute, R.drawable.ic_explore, R.drawable.ic_explore_filled),
     Search("搜索", SearchRoute, R.drawable.ic_search, R.drawable.ic_search),
     Me("我的", MeRoute, R.drawable.ic_person, R.drawable.ic_person_filled),
 }
@@ -121,14 +150,8 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
     val scope = rememberCoroutineScope()
     val stacks = Tab.entries.associateWith { rememberNavBackStack(it.root) }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    // A library picked on 首页, waiting for 片库 to show it.
-    var libraryRequest by rememberSaveable { mutableStateOf<String?>(null) }
-    val openLibrary: (String) -> Unit = { id ->
-        val stack = stacks.getValue(Tab.Library)
-        while (stack.size > 1) stack.removeAt(stack.lastIndex)
-        libraryRequest = id
-        tab = Tab.Library
-    }
+    val back: () -> Unit = { stacks.getValue(tab).removeLastOrNull() }
+    val openLibrary: (String?) -> Unit = { stacks.getValue(tab).add(BrowseRoute(it)) }
     val expired: () -> Unit = { scope.launch { container.sessions.signOut() } }
     // Dropped here first so the screen changes at once; the server revokes the token after.
     val logOut: () -> Unit = {
@@ -144,16 +167,66 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
     val openCollection: (CollectionSummary) -> Unit = { stacks.getValue(tab).add(CollectionRoute(it.tmdbId, it.name)) }
     val provider = entryProvider {
         entry<HomeRoute> {
-            HomeScreen(signedIn = signedIn, onSessionExpired = expired, onOpen = open, onPlay = play, onOpenLibrary = openLibrary)
+            HomeScreen(
+                signedIn = signedIn,
+                onSessionExpired = expired,
+                onOpen = open,
+                onPlay = play,
+                onOpenLibrary = openLibrary,
+                onOpenFavorites = { stacks.getValue(tab).add(FavoritesRoute) },
+                onOpenContinue = { stacks.getValue(tab).add(ContinueRoute) },
+            )
+        }
+        entry<ContinueRoute> {
+            ContinueScreen(signedIn = signedIn, onBack = back, onSessionExpired = expired, onPlay = play)
+        }
+        entry<FavoritesRoute> {
+            FavoritesScreen(
+                signedIn = signedIn,
+                onBack = back,
+                onSessionExpired = expired,
+                onOpen = open,
+            )
         }
         entry<LibraryRoute> {
+            LibrariesScreen(signedIn = signedIn, onSessionExpired = expired, onOpenLibrary = openLibrary)
+        }
+        entry<BrowseRoute> { route ->
             LibraryScreen(
                 signedIn = signedIn,
                 onSessionExpired = expired,
                 onOpen = open,
                 onOpenCollection = openCollection,
-                request = libraryRequest,
-                onRequestHandled = { libraryRequest = null },
+                libraryId = route.libraryId,
+                onBack = back,
+            )
+        }
+        entry<DiscoverRoute> {
+            DiscoverScreen(
+                signedIn = signedIn,
+                onSessionExpired = expired,
+                onOpen = open,
+                onFindReleases = { stacks.getValue(tab).add(ReleasesRoute(it)) },
+                onOpenShare = { stacks.getValue(tab).add(ShareRoute(it)) },
+            )
+        }
+        entry<ReleasesRoute> { route ->
+            ReleasesScreen(
+                signedIn = signedIn,
+                item = route.item,
+                onBack = back,
+                onSessionExpired = expired,
+                onOpenShare = { link, code, account -> stacks.getValue(tab).add(ShareRoute(link, code, account)) },
+            )
+        }
+        entry<ShareRoute> { route ->
+            ShareScreen(
+                signedIn = signedIn,
+                link = route.link,
+                code = route.code,
+                accountId = route.accountId,
+                onBack = back,
+                onSessionExpired = expired,
             )
         }
         entry<SearchRoute> {
@@ -164,7 +237,7 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
                 signedIn = signedIn,
                 tmdbId = route.tmdbId,
                 name = route.name,
-                onBack = { stacks.getValue(tab).removeLastOrNull() },
+                onBack = back,
                 onSessionExpired = expired,
                 onOpen = open,
             )
@@ -181,15 +254,15 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
             SettingsScreen(
                 signedIn = signedIn,
                 page = route.page,
-                onBack = { stacks.getValue(tab).removeLastOrNull() },
                 onOpen = { stacks.getValue(tab).add(SettingsRoute(it)) },
+                onBack = back,
             )
         }
         entry<DetailRoute> { route ->
             DetailScreen(
                 signedIn = signedIn,
                 itemId = route.itemId,
-                onBack = { stacks.getValue(tab).removeLastOrNull() },
+                onBack = back,
                 onSessionExpired = expired,
                 onPlay = { fileId, title, subtitle, tracks -> PlayerActivity.start(context, fileId, title, subtitle, tracks) },
                 onOpen = open,
@@ -228,6 +301,15 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
                 val stack = stacks.getValue(tab)
                 if (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = Tab.Home
             },
+            transitionSpec = { if (initialState.tab() == targetState.tab()) pushPage() else switchTab() },
+            popTransitionSpec = { if (initialState.tab() == targetState.tab()) popPage() else switchTab() },
+            predictivePopTransitionSpec = { edge ->
+                if (initialState.tab() == targetState.tab()) {
+                    popPage(gesture = true, fromRight = edge == NavigationEvent.EDGE_RIGHT)
+                } else {
+                    switchTab()
+                }
+            },
         )
     }
     if (wide) {
@@ -259,6 +341,12 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
     }
 }
 
+/** The tab a scene belongs to: other tabs' roots sit right above the home root (see `shown`). */
+private fun Scene<NavKey>.tab(): Tab {
+    val second = (previousEntries + entries).getOrNull(1) ?: return Tab.Home
+    return Tab.entries.firstOrNull { it.root.toString() == second.contentKey } ?: Tab.Home
+}
+
 private val FloatingBarSpace = 88.dp
 
 @Composable
@@ -278,7 +366,7 @@ private fun FloatingBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifi
                         .clip(CircleShape)
                         .background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                         .selectable(selected = on, role = Role.Tab, onClick = { onSelect(t) })
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                 ) {
                     val tint = if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                     Icon(painterResource(if (on) t.selectedIcon else t.icon), contentDescription = null, tint = tint)
