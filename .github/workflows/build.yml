@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -49,6 +50,17 @@ jobs:
         if: steps.libmpv.outputs.cache-hit != 'true'
         run: scripts/build-libmpv.sh
 
+      # Android updates an app only with a package signed by the same key. Without the secret (as in
+      # a fork) the build makes a key of its own.
+      - name: Put the signing key in place
+        env:
+          DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE" ]; then
+            mkdir -p "$HOME/.android"
+            base64 -d <<< "$DEBUG_KEYSTORE" > "$HOME/.android/debug.keystore"
+          fi
+
       - name: Test, lint and build
         run: ./gradlew --console=plain test :app:lintDebug :app:assembleDebug
 
@@ -89,3 +101,38 @@ jobs:
           path: |
             app/build/reports
             core/api/build/reports
+
+  release:
+    if: github.event_name != 'pull_request'
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*.apk"
+          path: apk
+          merge-multiple: true
+          # A package is a zip file itself and has to stay whole.
+          skip-decompress: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+        run: |
+          mkdir out
+          for abi in arm64-v8a armeabi-v7a universal; do
+            cp "apk/app-$abi-debug.apk" "out/meridian-$TAG-$abi.apk"
+          done
+          cat > notes.md <<'NOTES'
+          - `arm64-v8a`：大多数手机和平板
+          - `armeabi-v7a`：32 位系统，常见于电视
+          - `universal`：不确定时选它
+
+          其中的 mpv、FFmpeg、libplacebo 和 FriBidi 以 LGPL-2.1 发布，对应的源码版本、补丁和编译方法见本标签的 `scripts/build-libmpv.sh` 与 `scripts/patches/`。
+          NOTES
+          gh release create "$TAG" out/*.apk --target "$GITHUB_SHA" --title "Meridian $TAG" --notes-file notes.md --generate-notes --latest

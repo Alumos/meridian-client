@@ -30,7 +30,7 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` 在推送到 `main`、提交 PR 或手动触发时运行：编译 libmpv（按脚本、补丁和 `native/` 的内容缓存），跑单元测试和 Lint，打三个 debug 包并作为构建产物上传。Action 固定到提交号，升级时连同后面的版本注释一起改。每次运行的 debug 签名都不同，装 CI 的包之前要先卸载旧包。
+`.github/workflows/build.yml` 在推送到 `main`、提交 PR 或手动触发时运行：编译 libmpv（按脚本、补丁和 `native/` 的内容缓存），跑单元测试和 Lint，打三个 debug 包并作为构建产物上传。Action 固定到提交号，升级时连同后面的版本注释一起改。推送到 `main` 或 `v*` 标签时，构建通过后自动发 Release。签名用仓库 secret `DEBUG_KEYSTORE`（debug.keystore 的 base64）；没有它时每次都是新签名，装之前要先卸载旧包。
 
 ## 版本约束
 
