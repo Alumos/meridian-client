@@ -1,0 +1,91 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      # The same places as in mise.toml.
+      - name: Set paths
+        run: |
+          echo "MERIDIAN_CLIENT_CACHE=$HOME/.cache/meridian-client" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$HOME/.cache/meridian-client/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$HOME/.cache/meridian-client/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Install the Android SDK
+        run: scripts/setup-sdk.sh
+
+      - name: Look for a built libmpv
+        id: libmpv
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/meridian-client/libmpv/jniLibs
+          key: libmpv-${{ hashFiles('scripts/build-libmpv.sh', 'scripts/libmpv-tools.txt', 'scripts/patches/**', 'native/**') }}
+
+      - name: Build libmpv
+        if: steps.libmpv.outputs.cache-hit != 'true'
+        run: scripts/build-libmpv.sh
+
+      - name: Test, lint and build
+        run: ./gradlew --console=plain test :app:lintDebug :app:assembleDebug
+
+      # The app builds without libmpv too, so its absence would go unnoticed.
+      - name: Check that libmpv is in the packages
+        run: |
+          cd app/build/outputs/apk/debug
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -l "app-$abi-debug.apk" > "$RUNNER_TEMP/list"
+            grep -q "lib/$abi/libmpv.so" "$RUNNER_TEMP/list"
+            grep -q "lib/$abi/libmeridian_mpv.so" "$RUNNER_TEMP/list"
+          done
+          sha256sum ./*.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app/build/outputs/apk/debug/app-universal-debug.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep the lint report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports
+          path: |
+            app/build/reports
+            core/api/build/reports

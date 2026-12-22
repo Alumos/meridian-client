@@ -13,8 +13,11 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-x86_64)
     zip=commandlinetools-mac_x86_64-17093898_latest.zip
     sha1=cb496b3939f2e07eb999cf766d5201641c485d2f ;;
+  Linux-x86_64)
+    zip=commandlinetools-linux-17093898_latest.zip
+    sha1=004febf4fc1c08a429c3a8bb9811ce5b48c69652 ;;
   *)
-    echo "本脚本只支持 macOS；Linux 请用容器构建（mise run build-image）" >&2
+    echo "本脚本只支持 macOS 和 x86_64 的 Linux" >&2
     exit 1 ;;
 esac
 
