@@ -40,6 +40,10 @@ class DetailViewModel(
     var similar by mutableStateOf<List<ItemCard>>(emptyList())
         private set
 
+    /** Rotten Tomatoes score in percent; arrives after the page, or never. */
+    var tomatoes by mutableStateOf<Int?>(null)
+        private set
+
     var isAdmin by mutableStateOf(false)
         private set
 
@@ -72,7 +76,10 @@ class DetailViewModel(
 
     fun load(quiet: Boolean = false) {
         loading = true
-        if (!quiet) state = DetailState.Loading
+        if (!quiet) {
+            state = DetailState.Loading
+            viewModelScope.launch { tomatoes = runCatching { client.tomatoes(itemId) }.getOrNull() }
+        }
         viewModelScope.launch {
             try {
                 val detail = client.item(itemId)

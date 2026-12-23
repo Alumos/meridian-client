@@ -29,7 +29,6 @@ internal data class Problem(
 internal data class LoginRequest(
     val username: String,
     val password: String,
-    val rememberMe: Boolean = true,
     val deviceName: String? = null,
 )
 
@@ -78,13 +77,10 @@ data class ItemCard(
     val posterPath: String? = null,
     val backdropPath: String? = null,
     val ratingTmdb: Float? = null,
-    val ratingDouban: Float? = null,
+    val ratingImdb: Float? = null,
     val libraryName: String = "",
     val primaryFileId: String? = null,
-    val primaryDurationMs: Long? = null,
-    val resumeFileId: String? = null,
     val resumePositionMs: Long = 0,
-    val resumeDurationMs: Long = 0,
     val unplayedEpisodeCount: Int = 0,
     val isPlayed: Boolean = false,
     val isFavorite: Boolean = false,
@@ -93,6 +89,9 @@ data class ItemCard(
     val metadataJson: ItemMetadata = ItemMetadata(),
 ) {
     val logoPath: String? get() = metadataJson.logoSha
+
+    /** The one score there is room for on a card: TMDb, else IMDb. */
+    val rating: String? get() = score(ratingTmdb) ?: score(ratingImdb)
 
     val genres: List<String>
         get() = genreNames(genreIds)

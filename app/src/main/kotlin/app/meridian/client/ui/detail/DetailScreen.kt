@@ -4,12 +4,14 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,10 +50,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -70,6 +76,7 @@ import app.meridian.client.SignedInScope
 import app.meridian.client.api.Episode
 import app.meridian.client.api.ItemDetail
 import app.meridian.client.api.PlayTarget
+import app.meridian.client.api.RatingSite
 import app.meridian.client.api.SkipRule
 import app.meridian.client.api.formatClock
 import app.meridian.client.api.parseClock
@@ -83,7 +90,6 @@ import app.meridian.client.ui.common.Notice
 import app.meridian.client.ui.common.PosterTile
 import app.meridian.client.ui.common.Sheet
 import app.meridian.client.ui.common.Spinner
-import app.meridian.client.ui.common.Star
 import app.meridian.client.ui.common.TitleArt
 import app.meridian.client.ui.common.fadeInto
 import app.meridian.client.ui.common.pagePadding
@@ -281,7 +287,7 @@ private fun Hero(title: String, logo: String?, artwork: String?, height: Dp, bac
     }
 }
 
-/** Rating, file facts, genres, the play button, watched and favourite, the overview and each source's rating. */
+/** Each site's rating, file facts, genres, the play button, watched and favourite, and the overview. */
 @Composable
 private fun Summary(
     detail: ItemDetail,
@@ -297,19 +303,15 @@ private fun Summary(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val rating = detail.rating
+        val ratings = detail.ratings(vm.tomatoes)
         val age = item.contentRating?.takeIf { it.isNotBlank() }
-        if (rating != null || age != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                rating?.let {
-                    BasicText(
-                        buildAnnotatedString {
-                            withStyle(SpanStyle(color = Star)) { append("★ ") }
-                            append(String.format(Locale.ROOT, "%.1f", it))
-                        },
-                        style = MochiTheme.textStyles.titleMedium.copy(color = MochiTheme.colorScheme.onSurface),
-                    )
-                }
+        if (ratings.isNotEmpty() || age != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                ratings.forEach { (site, score) -> Rating(site, score) }
                 age?.let {
                     Text(
                         it,
@@ -378,24 +380,34 @@ private fun Summary(
                 },
             )
         }
-        detail.ratings.takeIf { it.isNotEmpty() }?.let { ratings ->
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                ratings.forEach { (source, value) ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            source,
-                            style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MochiTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .background(MochiTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                        )
-                        Text(value, style = MochiTheme.textStyles.bodyMedium)
-                    }
-                }
-            }
-        }
     }
+}
+
+/** A site's mark and its score. The marks are drawn here because the sites' logos are not licensed to us. */
+@Composable
+private fun Rating(site: RatingSite, score: String) {
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = "${site.label} $score" },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (site) {
+            RatingSite.Imdb -> SiteMark(site.label, SolidColor(Color(0xFFF5C518)), Color.Black)
+            RatingSite.Tomatoes -> Image(painterResource(R.drawable.ic_tomato), contentDescription = null, Modifier.size(20.dp))
+            RatingSite.Tmdb -> SiteMark(site.label, Brush.horizontalGradient(listOf(Color(0xFF90CEA1), Color(0xFF01B4E4))), Color(0xFF0D253F))
+        }
+        Text(score, style = MochiTheme.textStyles.titleMedium)
+    }
+}
+
+@Composable
+private fun SiteMark(name: String, background: Brush, color: Color) {
+    Text(
+        name,
+        style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Black),
+        color = color,
+        modifier = Modifier.background(background, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

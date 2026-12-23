@@ -169,9 +169,34 @@ class MeridianClientTest {
     }
 
     @Test
+    fun `the Rotten Tomatoes score is asked for separately and may be missing`() = runTest {
+        var path: String? = null
+        fun client(tomatoes: String) = MeridianClient(
+            base,
+            engine { request ->
+                path = request.url.encodedPath
+                json("""{"data":{"tomatoes":$tomatoes},"request_id":"r"}""")
+            },
+        )
+        assertThat(client("96").tomatoes("m1")).isEqualTo(96)
+        assertThat(path).isEqualTo("/api/v1/cinema/items/m1/ratings")
+        assertThat(client("null").tomatoes("m1")).isNull()
+    }
+
+    @Test
+    fun `a card shows the TMDb score, else the IMDb one`() {
+        val card = MeridianJson.decodeFromString<ItemCard>(
+            """{"id":"m1","library_id":"l1","media_kind":"movie","title":"Film","rating_tmdb":8.4,"rating_imdb":7.95}""",
+        )
+        assertThat(card.rating).isEqualTo("8.4")
+        assertThat(card.copy(ratingTmdb = 0f, ratingImdb = 7.9f).rating).isEqualTo("7.9")
+        assertThat(card.copy(ratingTmdb = null, ratingImdb = null).rating).isNull()
+    }
+
+    @Test
     fun `a movie names its collection and admins are told apart`() {
         val item = MeridianJson.decodeFromString<ItemRecord>(
-            """{"id":"m1","media_kind":"movie","title":"Film","metadata_json":{"collection":{"id":10,"name":"系列","poster_path":null},"tagline":"x"}}""",
+            """{"id":"m1","media_kind":"movie","title":"Film","metadata_json":{"collection":{"id":10,"name":"系列","poster_path":null}}}""",
         )
         assertThat(item.collection).isEqualTo(CollectionRef(10, "系列"))
         val bare = MeridianJson.decodeFromString<ItemRecord>("""{"id":"m2","media_kind":"tv","title":"Show","metadata_json":{"collection":null}}""")
@@ -208,8 +233,8 @@ class MeridianClientTest {
             streamsByFile = mapOf("f1" to listOf(MediaStream(0, "video", frameRate = 23.976023))),
         )
         assertThat(detail.facts(detail.playTarget())).containsExactly("24分钟", "1996年2月7日", "1080P", "SDR", "23.976FPS", "803M").inOrder()
-        assertThat(detail.ratings).containsExactly("TMDB" to "7.6", "IMDb" to "6.8").inOrder()
-        assertThat(detail.copy(item = detail.item.copy(ratingImdb = null)).ratings).isEmpty()
+        assertThat(detail.ratings(96)).containsExactly(RatingSite.Imdb to "6.8", RatingSite.Tomatoes to "96%", RatingSite.Tmdb to "7.6").inOrder()
+        assertThat(detail.copy(item = detail.item.copy(ratingImdb = 0f)).ratings(null)).containsExactly(RatingSite.Tmdb to "7.6")
         val tracks = detail.copy(
             streamsByFile = mapOf(
                 "f1" to listOf(

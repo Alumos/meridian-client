@@ -37,7 +37,6 @@ import app.meridian.client.api.ItemCard
 import app.meridian.client.api.MeridianException
 import app.meridian.client.ui.LocalSignedIn
 import coil3.compose.AsyncImage
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -69,11 +68,7 @@ class Pager<T>(
         get() = total >= 0 && items.size >= total
 
     fun reset() {
-        generation++
-        items = emptyList()
-        total = -1
-        error = null
-        loading = false
+        clear()
         more()
     }
 
@@ -183,7 +178,7 @@ fun PosterTile(item: ItemCard, onOpen: (String) -> Unit, modifier: Modifier = Mo
         title = item.title,
         subtitle = item.releaseYear?.toString(),
         topEnd = item.unplayedEpisodeCount.takeIf { it > 0 }?.toString(),
-        bottomEnd = (item.ratingTmdb ?: item.ratingDouban)?.takeIf { it > 0 }?.let { "★ " + String.format(Locale.ROOT, "%.1f", it) },
+        bottomEnd = item.rating?.let { "★ $it" },
         onClick = { onOpen(item.id) },
         modifier = modifier,
     )
