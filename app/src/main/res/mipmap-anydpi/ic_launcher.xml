@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The mark is 54 of the 72 visible dp wide, which keeps its corners inside every launcher's mask. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/launcher_background" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
-    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+    <foreground>
+        <inset
+            android:drawable="@drawable/ic_mark"
+            android:insetLeft="25%"
+            android:insetTop="35.8%"
+            android:insetRight="25%"
+            android:insetBottom="35.8%" />
+    </foreground>
+    <monochrome>
+        <inset
+            android:drawable="@drawable/ic_mark_mono"
+            android:insetLeft="25%"
+            android:insetTop="35.8%"
+            android:insetRight="25%"
+            android:insetBottom="35.8%" />
+    </monochrome>
 </adaptive-icon>

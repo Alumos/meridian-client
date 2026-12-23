@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark for themed icons, which keep only its opacity: the folds are told apart by how solid they are. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp"
+    android:height="82dp"
+    android:viewportWidth="1440"
+    android:viewportHeight="820">
+    <path
+        android:fillAlpha="0.4"
+        android:fillColor="#FF000000"
+        android:pathData="M336.7 248 L444 463 L336 758 C318 803 308 818 286 818 L210.6 818 Z" />
+    <path
+        android:fillAlpha="0.75"
+        android:fillColor="#FF000000"
+        android:pathData="M0 818 L129 175 C138 130 147 92 160 58 C172 36 187 27 203 27 C220 27 240 56 255 87 L336.7 248 L210.6 818 Z" />
+    <path
+        android:fillAlpha="0.4"
+        android:fillColor="#FF000000"
+        android:pathData="M 1103.3 248 L 996 463 L 1104 758 C 1122 803 1132 818 1154 818 L 1229.4 818 Z" />
+    <path
+        android:fillAlpha="0.75"
+        android:fillColor="#FF000000"
+        android:pathData="M 1440 818 L 1311 175 C 1302 130 1293 92 1280 58 C 1268 36 1253 27 1237 27 C 1220 27 1200 56 1185 87 L 1103.3 248 L 1229.4 818 Z" />
+    <path
+        android:fillAlpha="0.75"
+        android:fillColor="#FF000000"
+        android:pathData="M160 58 C176 22 200 4 240 4 L434 4 C464 4 482 20 505 56 L718.8 477.7 L634 650 L618 684 C610 702 601 722 592 734 C585 729 579 721 572 710 L552 675 L255 87 C240 56 220 27 203 27 C187 27 172 36 160 58 Z" />
+    <path
+        android:fillAlpha="1"
+        android:fillColor="#FF000000"
+        android:pathData="M935 56 C958 20 976 4 1006 4 L1200 4 C1240 4 1264 22 1280 58 C1268 36 1253 27 1237 27 C1220 27 1200 56 1185 87 L1171 115 L888 675 L868 710 C854 733 838 744 815 744 L625 744 C612 744 601 741 592 734 C601 722 610 702 618 684 L634 650 Z" />
+</vector>
