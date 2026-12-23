@@ -1,28 +1,24 @@
 package app.meridian.client.ui.discover
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.meridian.client.R
@@ -33,7 +29,6 @@ import app.meridian.client.api.MediaRequest
 import app.meridian.client.api.PointsLimits
 import app.meridian.client.api.Subscription
 import app.meridian.client.api.tmdbImageUrl
-import app.meridian.client.ui.common.Field
 import app.meridian.client.ui.common.Icon
 import app.meridian.client.ui.common.PagedGrid
 import app.meridian.client.ui.common.tappable
@@ -50,6 +45,7 @@ import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiIconDropdown
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiProgressBar
+import ui.feice.mochi.basic.MochiStepper
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.theme.MochiTheme
 
@@ -90,7 +86,6 @@ private fun PosterRow(
 
 @Composable
 internal fun SubscriptionsPane(vm: DiscoverViewModel, padding: PaddingValues, grid: LazyGridState, onFindReleases: (DiscoverItem) -> Unit) {
-    var limits by remember { mutableStateOf(false) }
     PagedGrid(
         vm.subscriptions,
         key = { it.id },
@@ -99,44 +94,28 @@ internal fun SubscriptionsPane(vm: DiscoverViewModel, padding: PaddingValues, gr
         empty = "还没有订阅",
         columns = RowCells,
         header = {
-            if (vm.isAdmin) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "limits") {
-                    Box(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
-                        MochiButton(
-                            onClick = {
-                                vm.loadPoints()
-                                limits = true
-                            },
-                            style = MochiButtonStyle.Text,
-                        ) { Text("积分上限") }
-                    }
-                }
-            }
             vm.downloads.forEach { item(span = { GridItemSpan(maxLineSpan) }, key = "d-${it.id}") { DownloadRow(it) } }
         },
     ) { SubscriptionRow(it, vm, onFindReleases) }
-    if (limits) {
-        val points = vm.points
-        if (points == null) {
-            if (!vm.busy) limits = false
-        } else {
-            PointsDialog(points, onDismiss = { limits = false }) { release, day ->
-                limits = false
-                vm.savePoints(release, day)
-            }
-        }
-    }
 }
 
 @Composable
 private fun DownloadRow(download: Acquisition) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            download.subscriptionTitle ?: download.releaseName,
-            style = MochiTheme.textStyles.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                download.subscriptionTitle ?: download.releaseName,
+                style = MochiTheme.textStyles.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "下载中 ${download.progress.toInt()}%",
+                style = MochiTheme.textStyles.bodySmall,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         MochiProgressBar((download.progress / 100).toFloat().coerceIn(0f, 1f), Modifier.fillMaxWidth())
     }
 }
@@ -187,28 +166,38 @@ private fun SubscriptionRow(item: Subscription, vm: DiscoverViewModel, onFindRel
     )
 }
 
+/** What automatic downloads may spend, for one release and for a day. */
 @Composable
-private fun PointsDialog(points: PointsLimits, onDismiss: () -> Unit, onSave: (Int, Int) -> Unit) {
-    var release by remember { mutableStateOf(points.perRelease.toString()) }
-    var day by remember { mutableStateOf(points.perDay.toString()) }
-    val number = KeyboardOptions(keyboardType = KeyboardType.Number)
-    val digits: (String) -> String = { it.filter(Char::isDigit).take(6) }
+internal fun PointsDialog(points: PointsLimits, onDismiss: () -> Unit, onSave: (Int, Int) -> Unit) {
+    var release by remember { mutableIntStateOf(points.perRelease) }
+    var day by remember { mutableIntStateOf(points.perDay) }
     MochiDialog(
         visible = true,
         onDismissRequest = onDismiss,
         title = "自动入库的积分上限",
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel, onClick = onDismiss),
-            MochiDialogAction(
-                "保存",
-                MochiDialogActionRole.Primary,
-                enabled = release.toIntOrNull() != null && day.toIntOrNull() != null,
-            ) { onSave(release.toInt(), day.toInt()) },
+            MochiDialogAction("保存", MochiDialogActionRole.Primary) {
+                onDismiss()
+                onSave(release, day)
+            },
         ),
     ) {
-        Field("每个资源", release, { release = digits(it) }, keyboard = number)
-        Spacer(Modifier.height(12.dp))
-        Field("每天（今天已用 ${points.spent}）", day, { day = digits(it) }, keyboard = number)
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            PointsRow("每个资源", null, release, step = 1) { release = it }
+            PointsRow("每天", "今天已用 ${points.spent}", day, step = 5) { day = it }
+        }
+    }
+}
+
+@Composable
+private fun PointsRow(title: String, note: String?, value: Int, step: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MochiTheme.textStyles.bodyLarge)
+            note?.let { Text(it, style = MochiTheme.textStyles.bodySmall, color = MochiTheme.colorScheme.onSurfaceVariant) }
+        }
+        MochiStepper(value, onChange, range = 0..999_999, step = step, format = { if (it == 0L) "仅免费" else "$it" })
     }
 }
 

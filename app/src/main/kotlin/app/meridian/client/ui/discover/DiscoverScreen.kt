@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -20,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.DiscoverItem
-import app.meridian.client.api.isShareLink
+import app.meridian.client.api.ShareDrive
 import app.meridian.client.api.tmdbImageUrl
 import app.meridian.client.ui.LocalSignedIn
 import app.meridian.client.ui.common.Badge
@@ -51,8 +51,8 @@ import app.meridian.client.ui.common.TileShape
 import app.meridian.client.ui.common.tappable
 import coil3.compose.AsyncImage
 import java.time.Year
-import java.util.Locale
 import kotlinx.collections.immutable.toImmutableList
+import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiChip
@@ -61,6 +61,8 @@ import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
 import ui.feice.mochi.theme.MochiTheme
 
@@ -71,7 +73,7 @@ fun DiscoverScreen(
     onSessionExpired: () -> Unit,
     onOpen: (itemId: String) -> Unit,
     onFindReleases: (DiscoverItem) -> Unit,
-    onOpenShare: (link: String) -> Unit,
+    onOpenShare: (link: String, accountId: String) -> Unit,
 ) {
     val vm = viewModel(key = signedIn.session.token) { DiscoverViewModel(signedIn.client, onSessionExpired) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshSection() }
@@ -79,9 +81,13 @@ fun DiscoverScreen(
     val grids = Section.entries.associateWith { rememberLazyGridState() }
     val grid = grids.getValue(vm.section)
     val charts = vm.section == Section.Charts
+    var limiting by remember { mutableStateOf(false) }
     Page(
         title = "发现",
         scrolled = MochiScrollEdgeDefaults.progress(grid),
+        actions = {
+            if (vm.section == Section.Subscriptions && vm.points != null) MochiBarButton("积分上限", onClick = { limiting = true })
+        },
         pinnedHeight = if (charts) 112.dp else 52.dp,
         pinned = {
             Column(
@@ -113,6 +119,7 @@ fun DiscoverScreen(
         }
     }
     Notice(vm.notice) { vm.notice = null }
+    vm.points?.takeIf { limiting }?.let { PointsDialog(it, onDismiss = { limiting = false }, onSave = vm::savePoints) }
     vm.selected?.let { item ->
         ItemSheet(
             item = item,
@@ -133,13 +140,10 @@ fun DiscoverScreen(
 private val Sections = Section.entries.map { it.label }.toImmutableList()
 
 @Composable
-private fun Charts(vm: DiscoverViewModel, padding: PaddingValues, grid: LazyGridState, onOpenShare: (String) -> Unit) {
-    if (vm.isAdmin && isShareLink(vm.query)) {
-        Box(Modifier.fillMaxSize().padding(padding).padding(top = 16.dp), Alignment.TopCenter) {
-            MochiButton(onClick = { onOpenShare(vm.query.trim()) }) { Text("打开分享") }
-        }
-        return
-    }
+private fun Charts(vm: DiscoverViewModel, padding: PaddingValues, grid: LazyGridState, onOpenShare: (String, String) -> Unit) {
+    val linkDrives = vm.linkDrives
+    // The grid holds on to the poster it shows first, which would leave the rows out of sight above it.
+    if (linkDrives != null) LaunchedEffect(Unit) { grid.scrollToItem(0) }
     PagedGrid(
         vm.items,
         key = { it.key },
@@ -147,6 +151,11 @@ private fun Charts(vm: DiscoverViewModel, padding: PaddingValues, grid: LazyGrid
         state = grid,
         empty = vm.chartMessage ?: "没有找到作品",
         header = {
+            if (linkDrives != null) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "link") {
+                    LinkDrives(linkDrives) { onOpenShare(vm.query.trim(), it.accountId) }
+                }
+            }
             if (vm.query.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "charts") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,6 +168,24 @@ private fun Charts(vm: DiscoverViewModel, padding: PaddingValues, grid: LazyGrid
             }
         },
     ) { DiscoverTile(it) { vm.selected = it } }
+}
+
+/** Where the pasted link can be opened: one row for each drive that takes it. */
+@Composable
+private fun LinkDrives(drives: List<ShareDrive>, onOpen: (ShareDrive) -> Unit) {
+    MochiListSection {
+        if (drives.isEmpty()) MochiListRow("没有能打开这个链接的网盘", enabled = false)
+        drives.forEach {
+            MochiListRow(
+                if (it.enabled) "打开分享" else "网盘已停用",
+                leading = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
+                value = it.name,
+                onClick = { onOpen(it) },
+                enabled = it.enabled,
+                chevron = it.enabled,
+            )
+        }
+    }
 }
 
 @Composable
@@ -242,7 +269,7 @@ private fun DiscoverTile(item: DiscoverItem, onClick: () -> Unit) {
             }
             state?.let { Badge(it, Modifier.align(Alignment.TopEnd).padding(6.dp), round = true) }
             item.rating?.let {
-                Badge("★ " + String.format(Locale.ROOT, "%.1f", it), Modifier.align(Alignment.BottomEnd).padding(6.dp), round = false)
+                Badge("★ $it", Modifier.align(Alignment.BottomEnd).padding(6.dp), round = false)
             }
         }
         Column {
@@ -278,7 +305,7 @@ private fun ItemSheet(
                     }
                     Text(
                         listOfNotNull(
-                            item.rating?.let { "★ " + String.format(Locale.ROOT, "%.1f", it) },
+                            item.rating?.let { "★ $it" },
                             item.releaseYear?.toString(),
                             kindLabel(item.mediaKind),
                         ).joinToString("   "),

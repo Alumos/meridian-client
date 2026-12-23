@@ -11,8 +11,6 @@ data class PlaybackSession(
     val title: String = "",
     /** Signed, relative `/play/{token}/{name}`; needs no other credential. */
     val playUrl: String,
-    val expiresInSecs: Long = 0,
-    val deliveryMode: String = "",
     val durationMs: Long? = null,
     val streams: List<MediaStream> = emptyList(),
     /** Sidecar subtitles, served as WebVTT under the signed address. */
@@ -117,10 +115,8 @@ internal data class TranscodeRequest(
     val startMs: Long,
     val height: Int?,
     val videoKbps: Int?,
-    val maxFps: Int? = null,
     val audioStreamIndex: Int? = null,
     val subtitleStreamIndex: Int? = null,
-    val copyCodecs: List<String> = emptyList(),
     val confirmed: Boolean,
 )
 

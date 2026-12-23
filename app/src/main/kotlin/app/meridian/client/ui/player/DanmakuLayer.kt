@@ -24,6 +24,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.meridian.client.api.DanmakuComment
+import kotlinx.coroutines.delay
 
 /**
  * Bullet comments over the picture, following the player's film time: they stop when it pauses,
@@ -47,8 +48,13 @@ internal fun DanmakuLayer(vm: PlayerViewModel, modifier: Modifier) {
     }
     var frame by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(field) {
-        while (true) withFrameMillis { frame = it }
+    // Comments move only while the film does; otherwise a look now and then catches seeks and new settings.
+    val moving = vm.playing && vm.danmakuArrived >= 0
+    LaunchedEffect(field, moving) {
+        while (true) {
+            withFrameMillis { frame = it }
+            if (!moving) delay(IDLE_FRAME_MS)
+        }
     }
 
     // Faded as one layer: text and its outline drawn faded one by one show the outline through.
@@ -79,6 +85,8 @@ internal fun DanmakuLayer(vm: PlayerViewModel, modifier: Modifier) {
         }
     }
 }
+
+private const val IDLE_FRAME_MS = 250L
 
 /** A light outline around dark text, a dark one around the rest. */
 private fun edgeOf(comment: DanmakuComment): Color {

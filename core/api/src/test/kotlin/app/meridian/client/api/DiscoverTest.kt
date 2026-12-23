@@ -40,6 +40,48 @@ class DiscoverTest {
     }
 
     @Test
+    fun `a pasted share finds the drives that open it`() = runTest {
+        val client = MeridianClient(base, MockEngine { request ->
+            json(
+                if (request.url.encodedPath.endsWith("/accounts")) {
+                    """{"data":[{"id":"a","driver_type":"p115","display_name":""},{"id":"b","driver_type":"plugin:q1","display_name":"我的夸克"},
+                    {"id":"c","driver_type":"plugin:q2","display_name":"C"},{"id":"d","driver_type":"local"}],"request_id":"r"}"""
+                } else {
+                    """{"data":{"instances":[{"id":"s","plugin_id":"org.meridian.share-direct","enabled":true},
+                    {"id":"q1","plugin_id":"p","enabled":true,"manifest":{"drive":{"share_hosts":["pan.quark.cn"]}}},
+                    {"id":"q2","plugin_id":"p","enabled":false,"manifest":{"drive":{"share_hosts":["pan.quark.cn"]}}}]},"request_id":"r"}"""
+                },
+            )
+        })
+        val drives = client.shareDrives()
+        assertThat(drives.map { it.name }).containsExactly("115 网盘", "我的夸克", "C").inOrder()
+        assertThat(drives.map { it.enabled }).containsExactly(true, true, false).inOrder()
+        assertThat(drives.map { it.direct }).containsExactly(true, false, false).inOrder()
+        val (p115, quark) = drives
+        // The way the Quark app copies it, text and code around the link included.
+        val copied = "我用夸克网盘给你分享了「示例」，链接：https://pan.quark.cn/s/abc123 提取码：ab12"
+        assertThat(quark.shareIn(copied)).isEqualTo(copied)
+        assertThat(p115.shareIn(copied)).isNull()
+        assertThat(quark.shareIn("pan.quark.cn/s/abc123")).isEqualTo("https://pan.quark.cn/s/abc123")
+        assertThat(p115.shareIn("https://115CDN.com/s/x?password=1234")).isNotNull()
+        assertThat(p115.shareIn("https://www.115.com/s/x")).isEqualTo("https://www.115.com/s/x")
+        assertThat(p115.shareIn("https://x115.com/s/x")).isNull()
+        assertThat(p115.shareIn("115 号房间")).isNull()
+    }
+
+    @Test
+    fun `without the plugin list 115 still opens shares`() = runTest {
+        val client = MeridianClient(base, MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/accounts")) {
+                json("""{"data":[{"id":"a","driver_type":"p115","display_name":"115"}],"request_id":"r"}""")
+            } else {
+                json("""{"title":"x","status":403}""", HttpStatusCode.Forbidden)
+            }
+        })
+        assertThat(client.shareDrives().single().direct).isFalse()
+    }
+
+    @Test
     fun `a release goes back whole, without the match mark`() = runTest {
         var sent = ""
         val client = MeridianClient(base, MockEngine { request ->
