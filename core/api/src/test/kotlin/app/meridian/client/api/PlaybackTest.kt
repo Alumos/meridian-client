@@ -166,9 +166,27 @@ class PlaybackTest {
         client.reportProgress("f1", 1, 2, stopped = true, played = true)
         client.transcode("f1", 0, 720, 4000, confirmed = false, audioStreamIndex = 2)
         client.transcode("f1", 0, 720, 4000, confirmed = false)
+        client.transcode("f1", 0, 720, 4000, confirmed = false, subtitleStreamIndex = 5)
         assertThat(bodies[0]["is_played"]!!.jsonPrimitive.content).isEqualTo("true")
         assertThat(bodies[1]["audio_stream_index"]!!.jsonPrimitive.content).isEqualTo("2")
         assertThat(bodies[2]).doesNotContainKey("audio_stream_index")
+        assertThat(bodies[2]).doesNotContainKey("subtitle_stream_index")
+        assertThat(bodies[3]["subtitle_stream_index"]!!.jsonPrimitive.content).isEqualTo("5")
+    }
+
+    @Test
+    fun `picture subtitles keep their place among all subtitle tracks`() {
+        val session = MeridianJson.decodeFromString<PlaybackSession>(
+            """{"media_file_id":"f1","media_item_id":"i1","play_url":"/play/t/x.mkv",
+            "streams":[{"id":"v","stream_index":0,"stream_type":"video","codec_name":"hevc"},
+              {"id":"c","stream_index":5,"stream_type":"subtitle","codec_name":"hdmv_pgs_subtitle"},
+              {"id":"a","stream_index":3,"stream_type":"subtitle","codec_name":"hdmv_pgs_subtitle"},
+              {"id":"b","stream_index":4,"stream_type":"subtitle","codec_name":"subrip"}],
+            "transcode":{"burns_subtitles":true,"tiers":[]}}""",
+        )
+        assertThat(session.pictureSubtitles.mapValues { it.value.streamIndex }).containsExactly(1, 3, 3, 5)
+        assertThat(session.transcode!!.burnsSubtitles).isTrue()
+        assertThat(MeridianJson.decodeFromString<TranscodeOffer>("{}").burnsSubtitles).isFalse()
     }
 
     @Test

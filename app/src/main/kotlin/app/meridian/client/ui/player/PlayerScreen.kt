@@ -522,7 +522,8 @@ private fun TrackChoices(vm: PlayerViewModel) {
             }
         }
     }
-    val others = vm.textChoices.filter { it.key != vm.textSelected }
+    val pictures = vm.pictureChoices().map { it.key }
+    val others = vm.textChoices.filter { it.key != vm.textSelected && it.key !in pictures }
     if (others.isNotEmpty()) {
         MochiListSection(header = "副字幕") {
             Choice("关闭", selected = vm.secondarySelected == null) { vm.chooseSecondary(null) }
@@ -531,7 +532,7 @@ private fun TrackChoices(vm: PlayerViewModel) {
             }
         }
     }
-    if (vm.textSelected != null || vm.secondarySelected != null) {
+    if (vm.textSelected != null && vm.burned == null || vm.secondarySelected != null) {
         Card("字幕样式") { SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles) }
     }
 }

@@ -33,12 +33,20 @@ data class PlaybackSession(
      * out of; `null` for a subtitle that is not part of the file.
      */
     fun embeddedOrdinal(subtitle: SessionSubtitle): Int? =
-        streams.filter { it.streamType == "subtitle" }.sortedBy { it.streamIndex }
-            .indexOfFirst { it.id == subtitle.id }.takeIf { it >= 0 }?.plus(1)
+        subtitleTracks.indexOfFirst { it.id == subtitle.id }.takeIf { it >= 0 }?.plus(1)
+
+    /** The file's subtitle tracks that are pictures (PGS, VobSub), by the same place as [embeddedOrdinal]. */
+    val pictureSubtitles: Map<Int, MediaStream>
+        get() = subtitleTracks.withIndex().filter { it.value.codecName in PICTURE_SUBTITLES }.associate { it.index + 1 to it.value }
+
+    private val subtitleTracks: List<MediaStream>
+        get() = streams.filter { it.streamType == "subtitle" }.sortedBy { it.streamIndex }
 
     /** Audio tracks in file order; a conversion picks one by [MediaStream.streamIndex]. */
     val audio: List<MediaStream> get() = streams.filter { it.streamType == "audio" }.sortedBy { it.streamIndex }
 }
+
+private val PICTURE_SUBTITLES = setOf("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub")
 
 @Serializable
 data class SessionSubtitle(
@@ -80,6 +88,8 @@ data class TranscodeOffer(
     val hardware: Boolean = false,
     /** The viewer seems to be away from home and has to agree first. */
     val confirm: Boolean = false,
+    /** The server can draw a picture subtitle into the video; one that cannot ignores the request. */
+    val burnsSubtitles: Boolean = false,
     val tiers: List<Tier> = emptyList(),
 ) {
     /** Tiers no taller than the source; a 3840×1600 film counts as 4K. */
@@ -109,6 +119,7 @@ internal data class TranscodeRequest(
     val videoKbps: Int?,
     val maxFps: Int? = null,
     val audioStreamIndex: Int? = null,
+    val subtitleStreamIndex: Int? = null,
     val copyCodecs: List<String> = emptyList(),
     val confirmed: Boolean,
 )

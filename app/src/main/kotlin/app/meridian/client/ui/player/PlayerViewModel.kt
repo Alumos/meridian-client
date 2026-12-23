@@ -172,6 +172,10 @@ class PlayerViewModel(
     /** `null` while subtitles are off. */
     var textSelected by mutableStateOf<String?>(null)
         private set
+
+    /** The [textSelected] that the server draws into the converted picture, where nothing here can change it. */
+    var burned by mutableStateOf<TextChoice?>(null)
+        private set
     var speed by mutableFloatStateOf(1f)
         private set
 
@@ -499,6 +503,7 @@ class PlayerViewModel(
 
     /** The file brings its own subtitles, so the server need not read them out of it as well. */
     private suspend fun playOriginal(source: PlaybackSession, startMs: Long) {
+        burned = null
         val address = client.absolute(source.playUrl)
         if (source.isDiscImage) {
             image = address.toUri()
@@ -540,7 +545,10 @@ class PlayerViewModel(
             .build()
         val clips = disc?.clips.orEmpty().takeIf { mimeType == null && it.size > 1 }
         // Overrides point at the old source's track groups.
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverrides()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, wantsTextOff || burned != null)
+            .build()
         tracksPending = true
         tracksChecked = false
         placed = true
@@ -589,8 +597,8 @@ class PlayerViewModel(
             is Quality.Converted ->
                 wantedAudio ?: known.indexOfFirst { it.isDefault }.coerceAtLeast(0).takeIf { known.isNotEmpty() }
         }
-        textChoices = choices.map { it.first }
-        textSelected = choices.firstOrNull { it.second.isSelected }?.first?.key
+        textChoices = choices.map { it.first } + if (quality is Quality.Converted) burnable() else emptyList()
+        textSelected = burned?.key ?: choices.firstOrNull { it.second.isSelected }?.first?.key
         embeddedIds = choices
             .filter { quality == Quality.Original && kernel == Kernel.Exo && it.first.key.startsWith(EMBEDDED) }
             // With sidecars merged in, the file is source 0 and its ids get that in front.
@@ -646,6 +654,20 @@ class PlayerViewModel(
         }
     }
 
+    /** Tracks made of pictures: no text to show beside another, and in a conversion only part of its picture. */
+    fun pictureChoices(): List<TextChoice> =
+        session?.pictureSubtitles.orEmpty().map { (place, stream) -> TextChoice("$EMBEDDED$place", stream.label) }
+
+    private fun burnable(): List<TextChoice> = if (offer?.burnsSubtitles == true) pictureChoices() else emptyList()
+
+    /** The picture subtitle a conversion has to bring along: the viewer's pick, else the one on screen. */
+    private fun pictureToKeep(): TextChoice? {
+        if (wantsTextOff) return null
+        val pictures = pictureChoices()
+        val key = wantedText?.key ?: textSelected
+        return pictures.firstOrNull { it.key == key } ?: pictures.firstOrNull { it.label == wantedText?.label }
+    }
+
     /** Puts back what the viewer picked on the previous source; `true` when it changed anything. */
     private fun applyWanted(
         audio: List<Tracks.Group>,
@@ -661,7 +683,7 @@ class PlayerViewModel(
             changed = true
         }
         val wanted = wantedText
-        if (!wantsTextOff && wanted != null && text.isNotEmpty()) {
+        if (!wantsTextOff && burned == null && wanted != null && text.isNotEmpty()) {
             val match = choices.firstOrNull { it.first.key == wanted.key }
                 ?: choices.firstOrNull { it.first.label == wanted.label }
             if (match != null && !match.second.isSelected) {
@@ -699,6 +721,16 @@ class PlayerViewModel(
 
     /** [key] `null` turns subtitles off. */
     fun chooseText(key: String?) {
+        val converted = quality as? Quality.Converted
+        val picture = if (converted != null) burnable().firstOrNull { it.key == key } else null
+        if (converted != null && (picture != null || burned != null)) {
+            if (switching || key == burned?.key) return
+            // The subtitle is part of the picture: the server has to make another one.
+            wantsTextOff = key == null
+            if (key != null) wantedText = picture ?: textChoices.firstOrNull { it.key == key } ?: return
+            convert(converted.tier, player.currentPosition)
+            return
+        }
         val builder = player.trackSelectionParameters.buildUpon()
         if (key == null) {
             wantsTextOff = true
@@ -867,7 +899,7 @@ class PlayerViewModel(
         wantsTranslation = on
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
         val shown = textChoices(groups).firstOrNull { it.second.isSelected }
-        if (on && shown != null && shown.second.isImage()) notice = "图形字幕没有文字，翻译不了"
+        if (on && (burned != null || shown?.second?.isImage() == true)) notice = "图形字幕没有文字，翻译不了"
         updateTranslation(shown)
     }
 
@@ -876,7 +908,7 @@ class PlayerViewModel(
      * another track to translate; `true` when one was turned on.
      */
     private fun pickForeign(choices: List<Pair<TextChoice, Tracks.Group>>): Boolean {
-        val undecided = !wantsTextOff && wantedText == null && choices.none { it.second.isSelected }
+        val undecided = !wantsTextOff && burned == null && wantedText == null && choices.none { it.second.isSelected }
         if (!undecided || !ai.auto || !ai.ready || PlayerPrefs.subtitleLanguage(prefs).isEmpty()) return false
         if (choices.any { ai.speaks(it.second.language()) }) return false
         val readable = choices.map { it.second }.filter { !it.isImage() && it.language() != null }
@@ -1220,10 +1252,13 @@ class PlayerViewModel(
 
     private suspend fun startConversion(tier: Tier, positionMs: Long) {
         val audio = wantedAudio?.let { session?.audio?.getOrNull(it)?.streamIndex }
+        val picture = pictureToKeep()
+        val burn = picture?.takeIf { it in burnable() }
+        val text = burn?.let { session?.pictureSubtitles?.get(it.key.removePrefix(EMBEDDED).toInt())?.streamIndex }
         val file = mediaFileId
         val agreed = confirmed
         // Asked for apart from this job: once the server has started, it has to be told to stop.
-        val asked = appScope.async { runCatching { client.transcode(file, positionMs, tier.height, tier.defaultKbps, agreed, audio) } }
+        val asked = appScope.async { runCatching { client.transcode(file, positionMs, tier.height, tier.defaultKbps, agreed, audio, text) } }
         val started = try {
             asked.await()
         } catch (e: CancellationException) {
@@ -1231,11 +1266,13 @@ class PlayerViewModel(
             throw e
         }.getOrThrow()
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "transcode ${started.mode} ${started.width}x${started.height} ${started.videoKbps} kbps audio=$audio")
+            Log.d(TAG, "transcode ${started.mode} ${started.width}x${started.height} ${started.videoKbps} kbps audio=$audio subtitle=$text")
         }
         val previous = conversion
         conversion = started
         quality = Quality.Converted(tier)
+        burned = burn
+        if (picture != null && burn == null) notice = "服务器版本较旧，转码时显示不了图形字幕"
         playConverted(started, positionMs)
         previous?.let { old -> appScope.launch { client.closeTranscode(old.sessionId) } }
     }
