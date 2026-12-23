@@ -149,6 +149,7 @@ class MeridianClient(
     /**
      * Starts a server-side conversion at [startMs] limited to [height] and [videoKbps]. Throws with
      * code `TRANSCODE_CONFIRM` when the viewer is away from home and has not [confirmed].
+     * [subtitleStreamIndex] is a picture subtitle to draw into the video.
      */
     suspend fun transcode(
         mediaFileId: String,
@@ -157,6 +158,7 @@ class MeridianClient(
         videoKbps: Int,
         confirmed: Boolean,
         audioStreamIndex: Int? = null,
+        subtitleStreamIndex: Int? = null,
     ): TranscodeSession = unwrap(
         http.post("api/v1/playback/$mediaFileId/transcode") {
             contentType(ContentType.Application.Json)
@@ -166,6 +168,7 @@ class MeridianClient(
                     height,
                     videoKbps,
                     audioStreamIndex = audioStreamIndex,
+                    subtitleStreamIndex = subtitleStreamIndex,
                     confirmed = confirmed,
                 ),
             )

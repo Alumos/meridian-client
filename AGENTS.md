@@ -71,6 +71,7 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 - **Lint**：Media3 的 Compose UI 和 OkHttp 数据源标记为 `UnstableApi`，在 `app/lint.xml` 里统一启用，不在调用处逐个加注解；
 - **调试**：debug 版会挂 `EventLogger`，用 `adb logcat -s EventLogger MeridianPlayer` 查看。
 - **音轨与字幕**：播原画时，内嵌轨道由播放器读取，服务端对同一批内嵌字幕的副本不再列出；转码时没有内嵌轨道，字幕改由服务端逐步提取（响应带 `X-Subtitle-Pending` 时按 `?at=<秒>` 继续轮询）。同一条字幕在两种情况下的键相同（`e:<序号>`）。会话返回的外挂字幕（服务端统一转成 WebVTT）作为 `SubtitleConfiguration` 挂上去。选择记在 ViewModel 里，按 `s:<id>`/`e:<序号>` 匹配，换集或换画质后重新应用；转码时换音轨要带 `audio_stream_index` 重新转码。
+- **转码时的图形字幕**：PGS、VobSub 没有文字，转码时由服务端烧录进画面。会话的 `transcode.burns_subtitles` 为真时，菜单才列出这些轨道，选中后带 `subtitle_stream_index` 重新转码，换一条或关掉也要重新转码。正在烧录的轨道记在 `burned`，这时禁用播放器自己的字幕轨，否则会同时出现两份字幕；它不能调样式、翻译，也不能当副字幕。服务端不支持时弹出提示。
 - **字幕渲染**：`ContentFrame` 不画字幕，所以上面叠一层 media3-ui 的 `SubtitleView`。系统没开字幕样式时用白字黑描边、透明底，开了才跟随系统；`setUserDefaultStyle()` 在关闭状态下会给出黑底框。
 - **字幕排版**（`CueLayout.arrangeCues`，有单元测试）：
   - 只调整对白，即画面下半部分的行和没有指定位置的行；上半部分的特效字、歌词不动。
