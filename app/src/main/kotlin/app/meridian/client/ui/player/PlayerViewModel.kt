@@ -111,19 +111,20 @@ class PlayerViewModel(
 
     private val client = signedIn.client
     private val appScope: CoroutineScope = container.appScope
-    val options = PlayerOptions.read(PlayerPrefs.of(app))
+    private val prefs = PlayerPrefs.of(app)
+    val options = PlayerOptions.read(prefs)
 
     /** Every subtitle track inside the file, as the player reads it. */
     private val textTap = TextTap()
 
-    private val exo = ExoSettings.read(PlayerPrefs.of(app))
+    private val exo = ExoSettings.read(prefs)
     private val decoders = DecoderOrder(softwareFirst = exo.decoder == ExoSettings.Decoder.Software)
 
     /** Set once the other kind of decoder has been tried for this file. */
     private var decoderSwitched = false
 
     private val screen = Screen.of(app)
-    private val preferred = Kernel.preferred(PlayerPrefs.of(app))
+    private val preferred = Kernel.preferred(prefs)
 
     /** The film inside the disc image being played, and where the image is. */
     @Volatile private var disc: Disc? = null
@@ -179,8 +180,6 @@ class PlayerViewModel(
     var speed by mutableFloatStateOf(1f)
         private set
 
-    private val prefs = PlayerPrefs.of(app)
-
     var fitMode by mutableStateOf(PlayerPrefs.fit(prefs))
         private set
 
@@ -203,7 +202,7 @@ class PlayerViewModel(
     var translating by mutableStateOf(false)
         private set
 
-    var danmakuSettings by mutableStateOf(readDanmakuSettings())
+    var danmakuSettings by mutableStateOf(DanmakuSettings.read(prefs))
         private set
 
     /** What the server last said about this file's comments: `ready`, `unmatched`, `disabled`… */
@@ -428,7 +427,7 @@ class PlayerViewModel(
         )
     }.apply {
         trackSelectionParameters = trackSelectionParameters.buildUpon()
-            .setPreferredTextLanguages(*listOfNotNull(PlayerPrefs.subtitleLanguage(PlayerPrefs.of(getApplication())).ifEmpty { null }).toTypedArray())
+            .setPreferredTextLanguages(*listOfNotNull(PlayerPrefs.subtitleLanguage(prefs).ifEmpty { null }).toTypedArray())
             .build()
     }
 
@@ -514,10 +513,8 @@ class PlayerViewModel(
             }
         }
         use(kernelFor(source))
-        (player as? MpvPlayer)?.run {
-            exactColors = source.video?.dvProfile != null
-            placeSubtitles(subtitleStyle.scale, subtitleStyle.lift + hiddenBelow)
-        }
+        (player as? MpvPlayer)?.exactColors = source.video?.dvProfile != null
+        placeSubtitles()
         play(disc?.clips?.first()?.toString() ?: address, mimeType = null, source.subtitles.filter { source.embeddedOrdinal(it) == null }, startMs)
     }
 
@@ -608,8 +605,7 @@ class PlayerViewModel(
         if (secondaryPending) {
             secondaryPending = false
             val wanted = wantedSecondary
-            val match = wanted?.let { w -> textChoices.firstOrNull { it.key == w.key } ?: textChoices.firstOrNull { it.label == w.label } }
-            if (match != null) attachSecondary(match) else dropSecondary()
+            showSecondary(wanted?.let { w -> textChoices.firstOrNull { it.key == w.key } ?: textChoices.firstOrNull { it.label == w.label } })
         }
         updateTranslation(choices.firstOrNull { it.second.isSelected })
         releaseServed()
@@ -758,7 +754,7 @@ class PlayerViewModel(
 
     fun styleSubtitles(style: SubtitleStyle) {
         subtitleStyle = PlayerPrefs.setSubtitleStyle(prefs, style)
-        (player as? MpvPlayer)?.placeSubtitles(subtitleStyle.scale, subtitleStyle.lift + hiddenBelow)
+        placeSubtitles()
     }
 
     private var hiddenBelow = 0f
@@ -767,29 +763,21 @@ class PlayerViewModel(
     fun pictureHidden(part: Float) {
         if (part == hiddenBelow) return
         hiddenBelow = part
+        placeSubtitles()
+    }
+
+    private fun placeSubtitles() {
         (player as? MpvPlayer)?.placeSubtitles(subtitleStyle.scale, subtitleStyle.lift + hiddenBelow)
     }
 
     /** [key] `null` turns the second track off. */
     fun chooseSecondary(key: String?) {
-        if (key == null) {
-            wantedSecondary = null
-            dropSecondary()
-            return
-        }
-        val choice = textChoices.firstOrNull { it.key == key } ?: return
-        wantedSecondary = choice
-        attachSecondary(choice)
+        wantedSecondary = key?.let { textChoices.firstOrNull { choice -> choice.key == it } ?: return }
+        showSecondary(wantedSecondary)
     }
 
-    private fun attachSecondary(choice: TextChoice) {
-        secondarySelected = choice.key
-        secondaryText = emptyList()
-        releaseServed()
-    }
-
-    private fun dropSecondary() {
-        secondarySelected = null
+    private fun showSecondary(choice: TextChoice?) {
+        secondarySelected = choice?.key
         secondaryText = emptyList()
         releaseServed()
     }
@@ -1066,8 +1054,6 @@ class PlayerViewModel(
         danmakuStatus = null
         danmakuArrived = -1L
     }
-
-    private fun readDanmakuSettings() = DanmakuSettings.read(prefs)
 
     // endregion
 

@@ -102,7 +102,7 @@ fun ReleasesScreen(
 
 @Composable
 private fun Offers(vm: ReleasesViewModel, sources: List<ReleaseSource>, list: LazyListState, padding: PaddingValues) {
-    val shown = sources.filter { vm.source == null || it.instanceId == vm.source }
+    val shown = remember(sources, vm.source) { sources.filter { vm.source == null || it.instanceId == vm.source } }
     // Offers that match the title first; the rest stay, dimmed, in case the match was wrong.
     val offers = remember(shown) {
         shown.flatMap { source -> source.found.map { Offer(source, it) } }.sortedByDescending { it.release.matched }
@@ -161,9 +161,9 @@ private fun OfferRow(offer: Offer, vm: ReleasesViewModel) {
             offer.key in vm.taken -> "已提交"
             vm.confirming == offer.key -> release.cost?.let { "花 $it 积分" } ?: "确认花积分"
             release.expandable -> "选集"
-            release.delivery == Release.Delivery.Rapid -> "秒传"
-            release.delivery == Release.Delivery.Share -> "入库"
-            else -> "下载"
+            release.delivery == Release.Delivery.Rapid -> "秒传入库"
+            release.delivery == Release.Delivery.Share -> "打开分享"
+            else -> "下载入库"
         }
         MochiButton(
             onClick = { vm.take(offer) },

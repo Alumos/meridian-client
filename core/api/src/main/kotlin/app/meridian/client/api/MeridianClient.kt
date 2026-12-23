@@ -113,6 +113,10 @@ class MeridianClient(
 
     suspend fun item(id: String): ItemDetail = unwrap(http.get("api/v1/cinema/items/$id"))
 
+    /** Rotten Tomatoes critic score in percent; the server may have to fetch it first, which takes seconds. */
+    suspend fun tomatoes(itemId: String): Int? =
+        unwrap<ItemRatings>(http.get("api/v1/cinema/items/$itemId/ratings")).tomatoes
+
     /** A fresh signed play address plus resume point and stream info. */
     /** Returns whether the item is now a favourite. */
     suspend fun setFavorite(itemId: String, favorite: Boolean): Boolean =

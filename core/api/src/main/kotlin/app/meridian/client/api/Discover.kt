@@ -4,14 +4,15 @@ import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
@@ -33,7 +34,6 @@ data class DiscoverItem(
     val overview: String? = null,
     val posterPath: String? = null,
     val posterUrl: String? = null,
-    val backdropUrl: String? = null,
     val ratingTmdb: Float? = null,
     val ratingBangumi: Float? = null,
     val genreIds: List<Int> = emptyList(),
@@ -44,7 +44,7 @@ data class DiscoverItem(
     val requested: Boolean = false,
 ) {
     val key: String get() = "$mediaKind:$tmdbId:${bangumiId ?: 0}:$title"
-    val rating: Float? get() = (ratingTmdb ?: ratingBangumi)?.takeIf { it > 0 }
+    val rating: String? get() = score(ratingTmdb) ?: score(ratingBangumi)
 }
 
 @Serializable
@@ -171,7 +171,7 @@ data class Release(val raw: JsonObject) {
     val delivery: Delivery
         get() = when {
             extra("delivery")?.contentOrNull == "p115_rapid" -> Delivery.Rapid
-            text("share_code") != null || extra("pan")?.contentOrNull == "115" || isShareLink(text("link").orEmpty()) -> Delivery.Share
+            text("share_code") != null || extra("pan")?.contentOrNull == "115" || P115_LINK in text("link").orEmpty() -> Delivery.Share
             else -> Delivery.Download
         }
 
@@ -188,9 +188,6 @@ data class Release(val raw: JsonObject) {
 
     enum class Delivery { Rapid, Share, Download }
 }
-
-/** Whether [text] is a link to a share on the drive. */
-fun isShareLink(text: String): Boolean = Regex("""(?:115|115cdn|anxia)\.com/s/""", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
 @Serializable
 data class RapidFile(
@@ -228,25 +225,12 @@ data class ShareListing(
     val entries: List<ShareEntry> = emptyList(),
 )
 
-@Serializable
-data class DriveAccount(val id: String, val driverType: String = "", val displayName: String = "", val enabled: Boolean = true)
-
 /** The folder new files wait in to be sorted into the library. */
 @Serializable
 data class CloudWorkspace(val accountId: String? = null, val pendingCid: String? = null, val pendingPath: String? = null)
 
 /** A poster on TMDB's image host, for records that keep only its path. */
 fun tmdbImageUrl(path: String?): String? = path?.takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/w342$it" }
-
-@Serializable
-private data class PluginInstance(val pluginId: String = "", val enabled: Boolean = false)
-
-@Serializable
-private data class PluginList(val instances: List<PluginInstance> = emptyList())
-
-/** Whether shares can be added without copying them to the drive first. */
-suspend fun MeridianClient.canIngestShares(): Boolean =
-    unwrap<PluginList>(http.get("api/v1/plugins")).instances.any { it.pluginId == "org.meridian.share-direct" && it.enabled }
 
 private suspend inline fun <reified T> MeridianClient.send(path: String, body: JsonElement? = null): T = unwrap(
     http.post("api/v1/$path") {
@@ -388,8 +372,6 @@ suspend fun MeridianClient.requestMedia(item: DiscoverItem): MediaRequest = send
 suspend fun MeridianClient.reviewRequest(id: String, approve: Boolean): MediaRequest =
     send("requests/$id/review", buildJsonObject { put("decision", if (approve) "approve" else "reject") })
 
-suspend fun MeridianClient.driveAccounts(): List<DriveAccount> = unwrap(http.get("api/v1/accounts"))
-
 suspend fun MeridianClient.cloudWorkspace(accountId: String): CloudWorkspace =
     unwrap(http.get("api/v1/settings/cloud-workspace") { parameter("account_id", accountId) })
 
@@ -416,7 +398,10 @@ suspend fun MeridianClient.receiveShare(
     })
 }
 
-/** Adds a share to the library without copying it; no [files] takes the whole folder [cid]. */
+/**
+ * Adds a share to the library without copying it; no [files] takes the whole folder [cid]. `true`
+ * when the server copied it to the drive after all, because the share is going to expire.
+ */
 suspend fun MeridianClient.ingestShare(
     accountId: String,
     link: String,
@@ -424,15 +409,16 @@ suspend fun MeridianClient.ingestShare(
     cid: String,
     folder: String?,
     files: List<String>,
-) {
-    send<JsonElement>("shares/ingest", shareBody(accountId, link, code) {
-        put("cid", cid)
-        folder?.let { put("dir_name", it) }
-        putJsonArray("file_ids") { files.forEach { add(it) } }
-    })
-}
+): Boolean = send<IngestReply>("shares/ingest", shareBody(accountId, link, code) {
+    put("cid", cid)
+    folder?.let { put("dir_name", it) }
+    putJsonArray("file_ids") { files.forEach { add(it) } }
+}).saved
 
-private fun shareBody(accountId: String, link: String, code: String?, more: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+@Serializable
+private data class IngestReply(val saved: Boolean = false)
+
+private fun shareBody(accountId: String, link: String, code: String?, more: JsonObjectBuilder.() -> Unit) =
     buildJsonObject {
         put("account_id", accountId)
         put("link", link)

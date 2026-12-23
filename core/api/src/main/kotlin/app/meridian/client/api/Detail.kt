@@ -16,8 +16,6 @@ data class ItemDetail(
     val item: ItemRecord,
     val libraryName: String = "",
     val genres: List<String> = emptyList(),
-    val tagline: String? = null,
-    val seriesStatus: String? = null,
     val cast: List<CastMember> = emptyList(),
     val seasons: List<Season> = emptyList(),
     val episodes: List<Episode> = emptyList(),
@@ -79,19 +77,12 @@ data class ItemDetail(
     fun videoTracks(fileId: String?): List<MediaStream> =
         streamsByFile[fileId].orEmpty().filter { it.streamType == "video" }.sortedBy { it.streamIndex }
 
-    /** The star rating: TMDb, else Douban, like the home cards. */
-    val rating: Float? get() = (item.ratingTmdb ?: item.ratingDouban)?.takeIf { it > 0 }
-
-    /** Each source's rating, shown side by side only when there are at least two to compare. */
-    val ratings: List<Pair<String, String>>
-        get() = listOfNotNull(
-            item.ratingTmdb?.let { "TMDB" to it },
-            item.ratingImdb?.let { "IMDb" to it },
-            item.ratingDouban?.let { "豆瓣" to it },
-        ).filter { it.second > 0 }
-            .map { (name, value) -> name to String.format(Locale.ROOT, "%.1f", value) }
-            .takeIf { it.size >= 2 }
-            .orEmpty()
+    /** Each site's score as shown, in display order; [tomatoes] comes from [MeridianClient.tomatoes]. */
+    fun ratings(tomatoes: Int?): List<Pair<RatingSite, String>> = listOfNotNull(
+        score(item.ratingImdb)?.let { RatingSite.Imdb to it },
+        tomatoes?.let { RatingSite.Tomatoes to "$it%" },
+        score(item.ratingTmdb)?.let { RatingSite.Tmdb to it },
+    )
 
     /**
      * What [target] is: running time, air date (the year for a movie), resolution, dynamic range,
@@ -123,6 +114,14 @@ data class ItemDetail(
     }
 }
 
+enum class RatingSite(val label: String) { Imdb("IMDb"), Tomatoes("烂番茄"), Tmdb("TMDB") }
+
+/** `8.4`; `null` for a missing score and for 0, which means nobody has voted. */
+internal fun score(value: Float?): String? = value?.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%.1f", it) }
+
+@Serializable
+internal data class ItemRatings(val tomatoes: Int? = null)
+
 /** A file to play, with the episode it belongs to and where to resume. */
 data class PlayTarget(val mediaFileId: String, val episode: Episode?, val resumeMs: Long)
 
@@ -140,7 +139,6 @@ data class ItemRecord(
     val backdropPath: String? = null,
     val ratingTmdb: Float? = null,
     val ratingImdb: Float? = null,
-    val ratingDouban: Float? = null,
     val metadataJson: ItemMetadata = ItemMetadata(),
 ) {
     val collection: CollectionRef? get() = metadataJson.collection
@@ -188,7 +186,6 @@ data class Season(
     val id: String,
     val seasonNumber: Int,
     val title: String? = null,
-    val episodeCount: Int = 0,
 )
 
 @Serializable
@@ -227,8 +224,6 @@ data class SpecTags(
     val resolution: String? = null,
     val source: String? = null,
     val dynamicRange: String? = null,
-    val videoCodec: String? = null,
-    val audioCodec: String? = null,
 )
 
 @Serializable

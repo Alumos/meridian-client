@@ -13,19 +13,20 @@ import app.meridian.client.api.MediaRequest
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.PointsLimits
+import app.meridian.client.api.ShareDrive
 import app.meridian.client.api.Subscription
 import app.meridian.client.api.acquire
 import app.meridian.client.api.acquisitions
 import app.meridian.client.api.browseSources
 import app.meridian.client.api.calendar
 import app.meridian.client.api.discover
-import app.meridian.client.api.isShareLink
 import app.meridian.client.api.mediaRequests
 import app.meridian.client.api.pointsLimits
 import app.meridian.client.api.refreshSubscription
 import app.meridian.client.api.requestMedia
 import app.meridian.client.api.reviewRequest
 import app.meridian.client.api.setPointsLimits
+import app.meridian.client.api.shareDrives
 import app.meridian.client.api.subscribe
 import app.meridian.client.api.subscriptions
 import app.meridian.client.api.unsubscribe
@@ -34,7 +35,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -63,6 +63,19 @@ class DiscoverViewModel(private val client: MeridianClient, private val onSessio
         private set
 
     var query by mutableStateOf("")
+
+    /** What pasted shares can be opened on; `null` until known. */
+    private var drives by mutableStateOf<List<ShareDrive>?>(null)
+
+    /** The pasted link, which only an admin can open and which is never a title to look for. */
+    private val link: String?
+        get() = query.takeIf { text -> isAdmin && ("://" in text || drives.orEmpty().any { it.shareIn(text) != null }) }
+
+    /** The drives that open the pasted link, none when no drive does; `null` without a link. */
+    val linkDrives: List<ShareDrive>?
+        get() = drives?.let { all -> link?.let { text -> all.filter { it.shareIn(text) != null } } }
+
+    private val title: String get() = if (link == null) query.trim() else ""
     var charts by mutableStateOf(BuiltInCharts)
         private set
     var chart by mutableStateOf("trending_all")
@@ -125,7 +138,10 @@ class DiscoverViewModel(private val client: MeridianClient, private val onSessio
 
     init {
         items.reset()
-        viewModelScope.launch { isAdmin = runCatching { client.me().isAdmin }.getOrDefault(false) }
+        viewModelScope.launch {
+            isAdmin = runCatching { client.me().isAdmin }.getOrDefault(false)
+            refreshSection()
+        }
         viewModelScope.launch {
             val more = runCatching { client.browseSources() }.getOrDefault(emptyList()).flatMap { source ->
                 source.categories.map { Chart("plugin:${source.instanceId}:${it.id}", it.name) }
@@ -133,17 +149,25 @@ class DiscoverViewModel(private val client: MeridianClient, private val onSessio
             charts = BuiltInCharts + more
         }
         viewModelScope.launch {
-            snapshotFlow { query }
-                .map { text -> text.trim().takeUnless(::isShareLink).orEmpty() }
+            snapshotFlow { title }
                 .debounce(400)
                 .distinctUntilChanged()
                 .collect { if (it != feed.query) restart() }
+        }
+        viewModelScope.launch {
+            // The drives did not load earlier: with a link waiting, try again and say what is wrong.
+            snapshotFlow { link != null && drives == null }.collect { missing ->
+                if (missing) act {
+                    drives = client.shareDrives()
+                    null
+                }
+            }
         }
     }
 
     private fun restart() {
         chartMessage = null
-        feed = Feed(chart, query.trim().takeUnless(::isShareLink).orEmpty(), if (chart == FILTERED) filters else emptyMap())
+        feed = Feed(chart, title, if (chart == FILTERED) filters else emptyMap())
         items.reset()
     }
 
@@ -155,13 +179,16 @@ class DiscoverViewModel(private val client: MeridianClient, private val onSessio
     /** Also on coming back, when something may have been taken or finished meanwhile. */
     fun refreshSection() {
         when (section) {
-            Section.Charts -> Unit
+            Section.Charts -> if (isAdmin) {
+                viewModelScope.launch { drives = runCatching { client.shareDrives() }.getOrDefault(drives) }
+            }
             Section.Subscriptions -> {
                 subscriptions.refresh()
                 if (isAdmin) {
                     viewModelScope.launch {
                         downloads = runCatching { client.acquisitions() }.getOrDefault(downloads).filter { it.status == "downloading" }
                     }
+                    viewModelScope.launch { points = runCatching { client.pointsLimits() }.getOrDefault(points) }
                 }
             }
             Section.Calendar -> calendar.refresh()
@@ -227,14 +254,6 @@ class DiscoverViewModel(private val client: MeridianClient, private val onSessio
         val fresh = client.reviewRequest(request.id, approve)
         requests.update { if (it.id == fresh.id) fresh else it }
         null
-    }
-
-    fun loadPoints() {
-        points = null
-        act {
-            points = client.pointsLimits()
-            null
-        }
     }
 
     fun savePoints(perRelease: Int, perDay: Int) = act {

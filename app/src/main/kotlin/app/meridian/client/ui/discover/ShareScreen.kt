@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,13 +35,13 @@ import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.api.MeridianException
+import app.meridian.client.api.ShareDrive
 import app.meridian.client.api.ShareEntry
-import app.meridian.client.api.canIngestShares
 import app.meridian.client.api.cloudWorkspace
-import app.meridian.client.api.driveAccounts
 import app.meridian.client.api.ingestShare
 import app.meridian.client.api.listShare
 import app.meridian.client.api.receiveShare
+import app.meridian.client.api.shareDrives
 import app.meridian.client.ui.common.Icon
 import app.meridian.client.ui.common.Loading
 import app.meridian.client.ui.common.Page
@@ -145,27 +146,46 @@ private fun EntryRow(entry: ShareEntry, vm: ShareViewModel) {
     }
 }
 
-/** With nothing ticked, adding takes the folder on screen; copying needs a choice. */
+/** Both ways into the library, for what is ticked or, with nothing ticked, the folder on screen. */
 @Composable
 private fun Actions(vm: ShareViewModel, modifier: Modifier) {
     Column(
         modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        vm.message?.let { Text(it, style = MochiTheme.textStyles.bodyMedium, color = MochiTheme.colorScheme.onSurfaceVariant) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        (vm.message ?: vm.obstacle)?.let {
+            Text(it, style = MochiTheme.textStyles.bodyMedium, color = MochiTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             val count = vm.chosen.size
-            if (vm.canIngest) {
-                MochiButton(onClick = vm::ingest, enabled = !vm.busy, modifier = Modifier.weight(1f)) {
-                    Text(if (count == 0) "入库整个目录" else "入库 $count 项")
-                }
-            }
-            MochiButton(
-                onClick = vm::receive,
-                enabled = count > 0 && !vm.busy && vm.pendingCid != null,
-                style = if (vm.canIngest) MochiButtonStyle.Tonal else MochiButtonStyle.Filled,
+            Text(
+                if (count == 0) "整个目录" else "已选 $count 项",
+                style = MochiTheme.textStyles.titleSmall,
                 modifier = Modifier.weight(1f),
-            ) { Text(if (count == 0) "转存并整理" else "转存 $count 项并整理") }
+            )
+            MochiButton(onClick = vm::toggleAll, style = MochiButtonStyle.Text) { Text(if (count == 0) "全选" else "清除") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val direct = vm.drive?.direct == true
+            if (direct) Take("直接入库", "不占网盘空间", vm::ingest, enabled = !vm.busy, MochiButtonStyle.Filled)
+            Take(
+                "转存入库",
+                "先存到网盘",
+                vm::receive,
+                enabled = !vm.busy && vm.canReceive,
+                if (direct) MochiButtonStyle.Tonal else MochiButtonStyle.Filled,
+            )
+        }
+    }
+}
+
+/** A button that also says what its way does to the drive. */
+@Composable
+private fun RowScope.Take(label: String, effect: String, onClick: () -> Unit, enabled: Boolean, style: MochiButtonStyle) {
+    MochiButton(onClick = onClick, enabled = enabled, style = style, modifier = Modifier.weight(1f)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label)
+            Text(effect, style = MochiTheme.textStyles.labelSmall)
         }
     }
 }
@@ -174,9 +194,9 @@ data class Folder(val cid: String, val name: String)
 
 class ShareViewModel(
     private val client: MeridianClient,
-    private val link: String,
+    private var link: String,
     private var code: String?,
-    private var accountId: String?,
+    private val accountId: String?,
     private val onSessionExpired: () -> Unit,
 ) : ViewModel() {
     /** Folders from the top of the share down to the one shown; empty until it opened. */
@@ -196,11 +216,31 @@ class ShareViewModel(
     /** Ticked entries and the folder each is in; ticks survive moving between folders. */
     var chosen by mutableStateOf<Map<String, Folder>>(emptyMap())
         private set
-    var canIngest by mutableStateOf(false)
+    var drive by mutableStateOf<ShareDrive?>(null)
         private set
-    var pendingCid by mutableStateOf<String?>(null)
-        private set
+
+    /** The folder copies go to, which the server sorts from: empty when there is none, `null` until known. */
+    private var pendingCid by mutableStateOf<String?>(null)
     private var page = 1
+
+    /** The ids a copy takes: what is ticked, else the folder on screen. The top of a share has none, so all it lists. */
+    private val picked: List<String>
+        get() = when {
+            chosen.isNotEmpty() -> chosen.keys.toList()
+            path.size > 1 -> listOf(path.last().cid)
+            hasMore -> emptyList()
+            else -> entries.map { it.id }
+        }
+
+    val canReceive: Boolean get() = !pendingCid.isNullOrEmpty() && picked.isNotEmpty()
+
+    /** Why copying is out of reach. */
+    val obstacle: String?
+        get() = when {
+            pendingCid == "" -> "「${drive?.name}」还没有设置待整理目录，不能转存"
+            hasMore && picked.isEmpty() -> "文件太多，转存前先勾选"
+            else -> null
+        }
 
     init {
         open(code)
@@ -209,15 +249,17 @@ class ShareViewModel(
     fun open(code: String?) {
         this.code = code?.takeIf { it.isNotBlank() }
         load(null, 1) {
-            val account = accountId ?: client.driveAccounts().firstOrNull { it.enabled && it.driverType == "p115" }?.id
-                ?: throw MeridianException(0, "", "服务器还没有可用的网盘账号")
-            accountId = account
-            viewModelScope.launch { canIngest = runCatching { client.canIngestShares() }.getOrDefault(false) }
+            if (drive != null) return@load
+            val found = client.shareDrives().firstOrNull {
+                if (accountId != null) it.accountId == accountId else it.enabled && it.shareIn(link) != null
+            } ?: throw MeridianException(0, "", "没有能打开这个链接的网盘")
+            link = found.shareIn(link) ?: link
+            drive = found
             viewModelScope.launch {
-                // The folder the server sorts from; one of another account is no use here.
-                pendingCid = runCatching { client.cloudWorkspace(account) }.getOrNull()
-                    ?.takeIf { it.accountId == null || it.accountId == account }
-                    ?.pendingCid?.takeIf { it.isNotBlank() && it != "0" }
+                // One of another account is no use here.
+                pendingCid = runCatching { client.cloudWorkspace(found.accountId) }.getOrNull()
+                    ?.takeIf { it.accountId == null || it.accountId == found.accountId }
+                    ?.pendingCid?.takeIf { it != "0" }.orEmpty()
             }
         }
     }
@@ -236,7 +278,7 @@ class ShareViewModel(
         viewModelScope.launch {
             try {
                 before()
-                val listing = client.listShare(accountId.orEmpty(), link, code, target?.last()?.cid ?: "0", wanted)
+                val listing = client.listShare(drive?.accountId.orEmpty(), link, code, target?.last()?.cid ?: "0", wanted)
                 code = code ?: listing.receiveCode
                 path = target ?: listOf(Folder("0", listing.title?.takeIf { it.isNotBlank() } ?: "分享"))
                 entries = if (wanted == 1) listing.entries else (entries + listing.entries).distinctBy { it.id }
@@ -256,24 +298,33 @@ class ShareViewModel(
         chosen = if (entry.id in chosen) chosen - entry.id else chosen + (entry.id to path.last())
     }
 
-    fun ingest() = act("已开始入库") {
+    /** Ticks all that is listed, or takes every tick back. */
+    fun toggleAll() {
+        chosen = if (chosen.isEmpty()) entries.associate { it.id to path.last() } else emptyMap()
+    }
+
+    fun ingest() = act { account ->
         val groups = if (chosen.isEmpty()) mapOf(path.last() to emptyList()) else chosen.entries.groupBy({ it.value }, { it.key })
-        groups.forEach { (folder, files) ->
-            client.ingestShare(accountId.orEmpty(), link, code, folder.cid, folder.name.takeIf { folder.cid != "0" }, files)
+        val saved = groups.map { (folder, files) ->
+            client.ingestShare(account, link, code, folder.cid, folder.name.takeIf { folder.cid != "0" }, files)
         }
+        if (saved.any { it }) "分享会过期，已改为转存到网盘再入库" else "已开始入库"
     }
 
-    fun receive() = act("已转存，正在整理入库") {
-        client.receiveShare(accountId.orEmpty(), link, code, chosen.keys.toList(), pendingCid.orEmpty(), organize = true)
+    fun receive() = act { account ->
+        client.receiveShare(account, link, code, picked, pendingCid.orEmpty(), organize = true)
+        "已转存，正在整理入库"
     }
 
-    private fun act(done: String, block: suspend () -> Unit) {
+    /** Runs [block] with the account, then shows what it returns. */
+    private fun act(block: suspend (accountId: String) -> String) {
+        val account = drive?.accountId ?: return
         if (busy) return
         busy = true
         message = null
         viewModelScope.launch {
             try {
-                block()
+                val done = block(account)
                 chosen = emptyMap()
                 message = done
             } catch (e: CancellationException) {

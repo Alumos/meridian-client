@@ -89,7 +89,6 @@ import app.meridian.client.ui.common.rememberSeed
 import app.meridian.client.ui.common.tappable
 import app.meridian.client.ui.common.tinted
 import coil3.compose.AsyncImage
-import java.util.Locale
 import kotlinx.coroutines.delay
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiProgressBar
@@ -338,7 +337,7 @@ private fun Hero(
 /** Rating, year, two genres and the age rating on one line. */
 @Composable
 private fun Facts(item: ItemCard) {
-    val rating = (item.ratingTmdb ?: item.ratingDouban)?.takeIf { it > 0 }
+    val rating = item.rating
     val rest = listOfNotNull(
         item.releaseYear?.toString(),
         item.genres.take(2).joinToString("/").ifBlank { null },
@@ -349,7 +348,7 @@ private fun Facts(item: ItemCard) {
         buildAnnotatedString {
             if (rating != null) {
                 withStyle(SpanStyle(color = Star)) { append("★ ") }
-                append(String.format(Locale.ROOT, "%.1f", rating))
+                append(rating)
                 if (rest.isNotEmpty()) append("   ")
             }
             append(rest.joinToString("   "))

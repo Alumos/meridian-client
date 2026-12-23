@@ -8,5 +8,5 @@
         <item name="android:windowBackground">@android:color/black</item>
     </style>
     <color name="launch_background">#FF111318</color>
-    <color name="launcher_background">#FF1B1F2B</color>
+    <color name="launcher_background">#FFF2F6FE</color>
 </resources>

@@ -221,7 +221,7 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
                 onSessionExpired = expired,
                 onOpen = open,
                 onFindReleases = { stacks.getValue(tab).add(ReleasesRoute(it)) },
-                onOpenShare = { stacks.getValue(tab).add(ShareRoute(it)) },
+                onOpenShare = { link, account -> stacks.getValue(tab).add(ShareRoute(link, accountId = account)) },
             )
         }
         entry<ReleasesRoute> { route ->
