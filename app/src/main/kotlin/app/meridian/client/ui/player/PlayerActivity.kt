@@ -75,7 +75,8 @@ class PlayerActivity : ComponentActivity() {
         request = first
 
         setContent {
-            MeridianTheme {
+            // Video is watched in the dark whatever the app's theme.
+            MeridianTheme(dark = true) {
                 val session by container.sessions.session.collectAsStateWithLifecycle(initialValue = Pending)
                 when (val current = session) {
                     Pending -> Box(Modifier.fillMaxSize().background(Color.Black))

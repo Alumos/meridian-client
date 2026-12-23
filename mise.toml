@@ -24,8 +24,8 @@ description = "从官方源码编译 LGPL 版 libmpv（mpv 内核；没有它也
 run = "scripts/build-libmpv.sh"
 
 [tasks.apk]
-description = "构建 debug APK（arm64-v8a、armeabi-v7a 和通用包）"
-run = "./gradlew :app:assembleDebug"
+description = "构建安装包（经 R8 优化；arm64-v8a、armeabi-v7a 和通用包）"
+run = "./gradlew :app:assembleRelease"
 
 [tasks.test]
 description = "运行单元测试"
@@ -40,5 +40,5 @@ description = "构建容器版构建环境（linux/amd64，供 CI 或其他机�
 run = "docker build --platform linux/amd64 -f docker/android-build.Dockerfile -t meridian-client-build:latest docker"
 
 [tasks.docker-apk]
-description = "在容器里构建 debug APK"
-run = "scripts/gradle.sh :app:assembleDebug"
+description = "在容器里构建安装包"
+run = "scripts/gradle.sh :app:assembleRelease"

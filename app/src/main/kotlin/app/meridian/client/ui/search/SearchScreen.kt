@@ -2,18 +2,14 @@ package app.meridian.client.ui.search
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,10 +30,10 @@ import app.meridian.client.api.CollectionSummary
 import app.meridian.client.api.ItemCard
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.ui.common.CollectionTile
+import app.meridian.client.ui.common.Page
 import app.meridian.client.ui.common.PagedGrid
 import app.meridian.client.ui.common.Pager
 import app.meridian.client.ui.common.PosterTile
-import app.meridian.client.ui.common.SearchField
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
@@ -45,6 +41,10 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiSearchBar
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
+import ui.feice.mochi.theme.MochiTheme
 
 @Composable
 fun SearchScreen(
@@ -63,25 +63,32 @@ fun SearchScreen(
             focused = true
         }
     }
-    Scaffold(
-        topBar = {
-            SearchField(
-                value = vm.query,
-                onValueChange = { vm.query = it },
+    val grid = rememberLazyGridState()
+    Page(
+        title = "搜索",
+        scrolled = MochiScrollEdgeDefaults.progress(grid),
+        pinnedHeight = 60.dp,
+        pinned = {
+            MochiSearchBar(
+                query = vm.query,
+                onQueryChange = { vm.query = it },
                 placeholder = "片名、原名",
-                modifier = Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus),
+                modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 640.dp).fillMaxWidth().focusRequester(focus),
             )
         },
     ) { padding ->
-        if (vm.searched.isEmpty()) return@Scaffold
-        val grid = rememberLazyGridState()
+        if (vm.searched.isEmpty()) return@Page
         // Works usually answer first; when the collections row lands above them, show it.
-        LaunchedEffect(vm.searched, vm.collections.isNotEmpty()) { grid.scrollToItem(0) }
+        var shown by rememberSaveable { mutableStateOf("") }
+        val results = "${vm.searched} ${vm.collections.isNotEmpty()}"
+        LaunchedEffect(results) {
+            if (shown != results) grid.scrollToItem(0)
+            shown = results
+        }
         PagedGrid(
             vm.works,
             key = { it.id },
-            modifier = Modifier.padding(top = padding.calculateTopPadding()),
-            contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
+            contentPadding = padding,
             empty = if (vm.collections.isEmpty()) "没有找到「${vm.searched}」" else null,
             state = grid,
             header = {
@@ -107,7 +114,7 @@ fun SearchScreen(
 
 @Composable
 private fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium)
+    Text(text, style = MochiTheme.textStyles.titleMedium)
 }
 
 @OptIn(FlowPreview::class)

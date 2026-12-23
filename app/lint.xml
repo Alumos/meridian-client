@@ -4,4 +4,15 @@
     <issue id="UnsafeOptInUsageError">
         <option name="opt-in" value="androidx.media3.common.util.UnstableApi" />
     </issue>
+
+    <!-- Advice on style from mochi-compose that this app does not follow: posters and cards keep plain
+         rounded corners, which clip without a path in long grids; the fanned posters keep their shadow;
+         gradients lie only between artwork and page; settings are made of cards. -->
+    <issue id="MochiCircularCorner" severity="ignore" />
+    <issue id="MochiHardcodedShadow" severity="ignore" />
+    <issue id="MochiUnauthorizedShadow" severity="ignore" />
+    <issue id="MochiGradientBackground" severity="ignore" />
+    <issue id="MochiFullWidthButton" severity="ignore" />
+    <issue id="MochiInlineMotion" severity="ignore" />
+    <issue id="MochiTooManyCards" severity="ignore" />
 </lint>

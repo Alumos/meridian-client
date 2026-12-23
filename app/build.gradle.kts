@@ -15,8 +15,21 @@ android {
         applicationId = "app.meridian.client"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // Given by the workflow. The app looks for updates by the code, and not at all when it is 1.
+        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("versionName").orNull ?: "dev"
+    }
+
+    // What users install. Compose is several times slower in a debuggable build, so only this one says
+    // anything about smoothness. Signed with the debug key, as every build so far: Android updates an
+    // app only with a package signed by the same key.
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     // One APK per ABI plus a universal one: phones, tablets and TVs ship as arm64-v8a or
@@ -48,18 +61,14 @@ android {
 
 kotlin {
     jvmToolchain(17)
-    compilerOptions {
-        optIn.add("androidx.compose.material3.ExperimentalMaterial3Api")
-        optIn.add("androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
-    }
 }
 
 dependencies {
     implementation(project(":core:api"))
 
     implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material3.navigation.suite)
+    implementation(libs.mochi.compose)
+    implementation(libs.kotlinx.collections.immutable)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
@@ -76,7 +85,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.datasource.okhttp)
-    implementation(libs.androidx.media3.ui.compose.material3)
+    implementation(libs.androidx.media3.ui.compose)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
 

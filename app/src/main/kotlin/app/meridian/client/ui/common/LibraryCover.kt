@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,30 +28,30 @@ import androidx.compose.ui.unit.dp
 import app.meridian.client.api.LibraryShelf
 import app.meridian.client.ui.LocalSignedIn
 import coil3.compose.AsyncImage
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.theme.MochiTheme
 
 /** A library as a 16:9 card: its cover when it has one, else its posters fanned out, with its name if [named]. */
 @Composable
-fun LibraryCover(shelf: LibraryShelf, modifier: Modifier = Modifier, named: Boolean = true, onClick: () -> Unit) {
+fun LibraryCover(shelf: LibraryShelf, modifier: Modifier = Modifier, named: Boolean = true) {
     val signedIn = LocalSignedIn.current
     var covered by remember(shelf.libraryId) { mutableStateOf(false) }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        // A veil of the text colour, so the card takes on the page's tint instead of sitting on it in grey.
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-        modifier = modifier.aspectRatio(16f / 9f),
+    Box(
+        modifier
+            .aspectRatio(16f / 9f)
+            .clip(LibraryCoverShape)
+            // A veil of the text colour, so the card takes on the page's tint instead of sitting on it in grey.
+            .background(MochiTheme.colorScheme.onSurface.copy(alpha = 0.07f)),
     ) {
-        Box {
-            if (!covered) PosterFan(shelf, named)
-            AsyncImage(
-                model = signedIn.client.libraryCoverUrl(shelf.libraryId),
-                contentDescription = shelf.name,
-                imageLoader = signedIn.images,
-                contentScale = ContentScale.Crop,
-                onSuccess = { covered = true },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        if (!covered) PosterFan(shelf, named)
+        AsyncImage(
+            model = signedIn.client.libraryCoverUrl(shelf.libraryId),
+            contentDescription = shelf.name,
+            imageLoader = signedIn.images,
+            contentScale = ContentScale.Crop,
+            onSuccess = { covered = true },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -65,15 +62,14 @@ private fun BoxScope.PosterFan(shelf: LibraryShelf, named: Boolean) {
         Column(Modifier.align(Alignment.CenterStart).padding(start = 18.dp).width(100.dp)) {
             Text(
                 shelf.name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                style = MochiTheme.textStyles.titleLarge.copy(fontWeight = FontWeight.Bold),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 "${shelf.totalItems} 部",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MochiTheme.textStyles.labelMedium,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -100,10 +96,11 @@ private fun BoxScope.PosterFan(shelf: LibraryShelf, named: Boolean) {
                     .width(62.dp)
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(MochiTheme.colorScheme.surfaceContainerHighest),
             )
         }
     }
 }
 
+internal val LibraryCoverShape = RoundedCornerShape(20.dp)
 private val FanAngles = listOf(-10f, -3f, 6f)

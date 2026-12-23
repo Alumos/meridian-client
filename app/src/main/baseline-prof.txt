@@ -1,0 +1,10 @@
+# Compiled ahead of time on the device. The libraries of AndroidX bring their own rules; without
+# these the first opening of a page runs interpreted and misses frames.
+HSPLapp/meridian/client/**->**(**)**
+HSPLui/feice/mochi/**->**(**)**
+HSPLcom/kyant/**->**(**)**
+HSPLandroidx/navigation3/**->**(**)**
+HSPLcoil3/**->**(**)**
+Lapp/meridian/client/**;
+Lui/feice/mochi/**;
+Lcom/kyant/**;

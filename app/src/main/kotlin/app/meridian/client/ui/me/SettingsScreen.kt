@@ -2,11 +2,8 @@ package app.meridian.client.ui.me
 
 import android.content.Context
 import android.text.format.Formatter
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -15,38 +12,43 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.meridian.client.BuildConfig
-import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.SubtitleTranslator
 import app.meridian.client.api.TranslationException
 import app.meridian.client.container
+import app.meridian.client.ui.common.Page
 import app.meridian.client.ui.player.AiSettings
 import app.meridian.client.ui.player.ApiKey
+import app.meridian.client.ui.player.Card
 import app.meridian.client.ui.player.DanmakuControls
 import app.meridian.client.ui.player.DanmakuSettings
 import app.meridian.client.ui.player.ExoSettings
 import app.meridian.client.ui.player.FitMode
 import app.meridian.client.ui.player.GestureSettings
-import app.meridian.client.ui.player.PlayerOptions
 import app.meridian.client.ui.player.Kernel
+import app.meridian.client.ui.player.PlayerOptions
 import app.meridian.client.ui.player.PlayerPrefs
 import app.meridian.client.ui.player.SubtitleStyle
 import app.meridian.client.ui.player.SubtitleStyleControls
+import app.meridian.client.ui.player.Toggle
 import app.meridian.client.ui.player.speedLabel
 import app.meridian.client.ui.theme.AppLook
 import app.meridian.client.ui.theme.ThemeMode
+import app.meridian.client.update.Updater
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
 
 private const val SOURCE_URL = "https://github.com/Alumos/meridian-client"
 
@@ -57,181 +59,145 @@ fun SettingsScreen(signedIn: SignedInScope, page: SettingsPage, onOpen: (Setting
     // The player may have changed the same settings, and images keep filling the cache.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
     var license by rememberSaveable { mutableStateOf<String?>(null) }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(page.title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回") }
-                },
-            )
-        },
-    ) { padding ->
-        SettingsColumn(padding) {
+    val list = rememberLazyListState()
+    Page(page.title, onBack, MochiScrollEdgeDefaults.progress(list)) { padding ->
+        SettingsColumn(padding, list) {
             when (page) {
                 SettingsPage.App -> item {
                     val look = context.container.look
-                    Group(
-                        listOfNotNull(
-                            { Choice("外观", ThemeMode.entries.map { it to it.label }, look.theme, onPick = look::chooseTheme) },
-                            if (AppLook.hasDynamicColor) {
-                                { Toggle("跟随壁纸配色", look.dynamicColor, look::useDynamicColor) }
-                            } else {
-                                null
-                            },
-                        ),
-                    )
+                    MochiListSection {
+                        Choice("外观", ThemeMode.entries.map { it to it.label }, look.theme, onPick = look::chooseTheme)
+                        if (AppLook.hasDynamicColor) Toggle("跟随壁纸配色", look.dynamicColor, look::useDynamicColor)
+                    }
                 }
                 SettingsPage.Ai -> aiSettings(vm)
-                SettingsPage.Playback -> {
-                    val options = vm.options
-                    item {
-                        Group(
-                            listOf(
-                                { Toggle("继续上次的进度", options.resume) { vm.changeOptions(options.copy(resume = it)) } },
-                                { Toggle("自动播放下一集", options.autoNext) { vm.changeOptions(options.copy(autoNext = it)) } },
-                                { Toggle("自动跳过片头", options.skipIntro) { vm.changeOptions(options.copy(skipIntro = it)) } },
-                                { Toggle("自动跳过片尾", options.skipCredits) { vm.changeOptions(options.copy(skipCredits = it)) } },
-                            ),
-                        )
-                    }
-                    item { SectionTitle("离开播放器") }
-                    item {
-                        Group(
-                            listOf(
-                                { Toggle("自动画中画", options.autoPip) { vm.changeOptions(options.copy(autoPip = it)) } },
-                                { Toggle("回来后接着播放", options.playOnReturn) { vm.changeOptions(options.copy(playOnReturn = it)) } },
-                            ),
-                        )
-                    }
-                    item { SectionTitle("进度") }
-                    item {
-                        val steps = PlayerOptions.STEPS.map { it to "$it 秒" }
-                        Group(
-                            listOf(
-                                { Choice("快退", steps, options.rewindSeconds) { vm.changeOptions(options.copy(rewindSeconds = it)) } },
-                                { Choice("快进", steps, options.forwardSeconds) { vm.changeOptions(options.copy(forwardSeconds = it)) } },
-                                { Toggle("精准定位", options.exactSeek) { vm.changeOptions(options.copy(exactSeek = it)) } },
-                            ),
-                        )
-                    }
-                }
+                SettingsPage.Playback -> playbackSettings(vm)
                 SettingsPage.Interface -> item {
                     val options = vm.options
-                    Group(
-                        listOf(
-                            { Choice("画面比例", FitMode.entries.map { it to it.label }, vm.fit, onPick = vm::chooseFit) },
-                            {
-                                Choice("屏幕方向", listOf(false to "横屏", true to "跟随手机"), options.rotate) {
-                                    vm.changeOptions(options.copy(rotate = it))
-                                }
-                            },
-                            {
-                                Choice(
-                                    "自动隐藏控制栏",
-                                    PlayerOptions.HIDE_AFTER.map { it to if (it == 0) "不隐藏" else "$it 秒" },
-                                    options.hideSeconds,
-                                ) { vm.changeOptions(options.copy(hideSeconds = it)) }
-                            },
-                            {
-                                Choice("进度条时间", listOf(false to "总时长", true to "剩余时间"), options.showRemaining) {
-                                    vm.changeOptions(options.copy(showRemaining = it))
-                                }
-                            },
-                        ),
-                    )
-                }
-                SettingsPage.Gestures -> {
-                    val gestures = vm.gestures
-                    item { SectionTitle("滑动") }
-                    item {
-                        Group(
-                            listOf(
-                                { Toggle("左右滑动调进度", gestures.seek) { vm.changeGestures(gestures.copy(seek = it)) } },
-                                { Toggle("左侧上下滑动调亮度", gestures.brightness) { vm.changeGestures(gestures.copy(brightness = it)) } },
-                                { Toggle("右侧上下滑动调音量", gestures.volume) { vm.changeGestures(gestures.copy(volume = it)) } },
-                            ),
-                        )
-                    }
-                    item { SectionTitle("点按") }
-                    item {
-                        val speeds = GestureSettings.HOLD_SPEEDS.map { it to if (it == 0f) "关闭" else speedLabel(it) }
-                        Group(
-                            listOf(
-                                { Toggle("双击两侧快退快进", gestures.doubleTapSeek) { vm.changeGestures(gestures.copy(doubleTapSeek = it)) } },
-                                { Choice("长按倍速", speeds, gestures.holdSpeed) { vm.changeGestures(gestures.copy(holdSpeed = it)) } },
-                                { Toggle("震动反馈", gestures.haptics) { vm.changeGestures(gestures.copy(haptics = it)) } },
-                            ),
-                        )
+                    MochiListSection {
+                        Choice("画面比例", FitMode.entries.map { it to it.label }, vm.fit, onPick = vm::chooseFit)
+                        Choice("屏幕方向", listOf(false to "横屏", true to "跟随设备"), options.rotate) {
+                            vm.changeOptions(options.copy(rotate = it))
+                        }
+                        val hide = PlayerOptions.HIDE_AFTER.map { it to if (it == 0) "不隐藏" else "$it 秒" }
+                        Choice("自动隐藏控制栏", hide, options.hideSeconds) { vm.changeOptions(options.copy(hideSeconds = it)) }
+                        Choice("进度条时间", listOf(false to "总时长", true to "剩余时间"), options.showRemaining) {
+                            vm.changeOptions(options.copy(showRemaining = it))
+                        }
                     }
                 }
-                SettingsPage.Kernel -> {
-                    val exo = vm.exo
-                    item {
-                        Group(
-                            listOf(
-                                {
-                                    val kernels = listOf<Pair<Kernel?, String>>(null to "自动") + Kernel.entries.map { it to it.label }
-                                    Choice("首选内核", kernels, vm.kernel, closed = Kernel.entries.filterNot(Kernel::has).toSet(), onPick = vm::chooseKernel)
-                                },
-                                {
-                                    Choice("解码方式", ExoSettings.Decoder.entries.map { it to it.label }, exo.decoder) {
-                                        vm.changeExo(exo.copy(decoder = it))
-                                    }
-                                },
-                                {
-                                    Choice("预读上限", ExoSettings.MAX_BUFFERS.map { it to seconds(it) }, exo.maxBufferMs) {
-                                        vm.changeExo(exo.copy(maxBufferMs = it))
-                                    }
-                                },
-                            ),
-                        )
-                    }
-                    item { SectionTitle(Kernel.Exo.label) }
-                    item {
-                        Group(
-                            listOf(
-                                {
-                                    Choice("起播缓冲", ExoSettings.START_BUFFERS.map { it to seconds(it) }, exo.startBufferMs) {
-                                        vm.changeExo(exo.copy(startBufferMs = it))
-                                    }
-                                },
-                                { Toggle("音频直通", exo.passthrough) { vm.changeExo(exo.copy(passthrough = it)) } },
-                                { Toggle("高精度输出", exo.floatOutput) { vm.changeExo(exo.copy(floatOutput = it)) } },
-                                { Toggle("隧道播放", exo.tunneling) { vm.changeExo(exo.copy(tunneling = it)) } },
-                            ),
-                        )
-                    }
-                }
+                SettingsPage.Gestures -> gestureSettings(vm)
+                SettingsPage.Kernel -> kernelSettings(vm)
                 SettingsPage.Subtitles -> {
                     item {
-                        Group(listOf { Choice("自动开启", PlayerPrefs.LANGUAGES, vm.subtitleLanguage, onPick = vm::chooseSubtitleLanguage) })
+                        MochiListSection { Choice("自动开启", PlayerPrefs.LANGUAGES, vm.subtitleLanguage, onPick = vm::chooseSubtitleLanguage) }
                     }
-                    item { SectionTitle("样式") }
-                    item { Card { SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles) } }
+                    item { Card("样式") { SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles) } }
                 }
                 SettingsPage.Danmaku -> item { Card { DanmakuControls(vm.danmaku, vm::changeDanmaku) } }
                 SettingsPage.Cache -> item {
-                    Group(
-                        listOf {
-                            Setting("清除图片缓存", enabled = vm.cacheBytes > 0, onClick = vm::clearCache) {
-                                Value(Formatter.formatShortFileSize(context, vm.cacheBytes))
-                            }
-                        },
-                    )
+                    MochiListSection {
+                        MochiListRow(
+                            "清除图片缓存",
+                            onClick = vm::clearCache,
+                            value = Formatter.formatShortFileSize(context, vm.cacheBytes),
+                            enabled = vm.cacheBytes > 0,
+                        )
+                    }
                 }
                 SettingsPage.About -> item {
                     val uri = LocalUriHandler.current
-                    Group(
-                        listOf(
-                            { Setting("版本") { Value(BuildConfig.VERSION_NAME) } },
-                            { Setting("源代码", onClick = { uri.openUri(SOURCE_URL) }) },
-                            { Setting("开源许可", onClick = { onOpen(SettingsPage.Licenses) }) },
-                        ),
-                    )
+                    MochiListSection {
+                        MochiListRow("版本", value = BuildConfig.VERSION_NAME)
+                        val updater = LocalContext.current.container.updater
+                        MochiListRow(
+                            "检查更新",
+                            onClick = updater::checkNow,
+                            value = updater.release?.tag ?: when (updater.check) {
+                                Updater.Check.UpToDate -> "已是最新"
+                                Updater.Check.Failed -> "检查失败"
+                                else -> null
+                            },
+                            loading = updater.check == Updater.Check.Running,
+                            chevron = updater.release != null,
+                        )
+                        MochiListRow("源代码", onClick = { uri.openUri(SOURCE_URL) }, chevron = true)
+                        MochiListRow("开源许可", onClick = { onOpen(SettingsPage.Licenses) }, chevron = true)
+                    }
                 }
                 SettingsPage.Licenses -> licenses(license) { license = it }
             }
+        }
+    }
+}
+
+private fun LazyListScope.playbackSettings(vm: SettingsViewModel) {
+    item {
+        val options = vm.options
+        MochiListSection {
+            Toggle("继续上次的进度", options.resume) { vm.changeOptions(options.copy(resume = it)) }
+            Toggle("自动播放下一集", options.autoNext) { vm.changeOptions(options.copy(autoNext = it)) }
+            Toggle("自动跳过片头", options.skipIntro) { vm.changeOptions(options.copy(skipIntro = it)) }
+            Toggle("自动跳过片尾", options.skipCredits) { vm.changeOptions(options.copy(skipCredits = it)) }
+        }
+    }
+    item {
+        val options = vm.options
+        MochiListSection(header = "离开播放器") {
+            Toggle("自动画中画", options.autoPip) { vm.changeOptions(options.copy(autoPip = it)) }
+            Toggle("回来后接着播放", options.playOnReturn) { vm.changeOptions(options.copy(playOnReturn = it)) }
+        }
+    }
+    item {
+        val options = vm.options
+        val steps = PlayerOptions.STEPS.map { it to "$it 秒" }
+        MochiListSection(header = "进度") {
+            Choice("快退", steps, options.rewindSeconds) { vm.changeOptions(options.copy(rewindSeconds = it)) }
+            Choice("快进", steps, options.forwardSeconds) { vm.changeOptions(options.copy(forwardSeconds = it)) }
+            Toggle("精准定位", options.exactSeek) { vm.changeOptions(options.copy(exactSeek = it)) }
+        }
+    }
+}
+
+private fun LazyListScope.gestureSettings(vm: SettingsViewModel) {
+    item {
+        val gestures = vm.gestures
+        MochiListSection(header = "滑动") {
+            Toggle("左右滑动调进度", gestures.seek) { vm.changeGestures(gestures.copy(seek = it)) }
+            Toggle("左侧上下滑动调亮度", gestures.brightness) { vm.changeGestures(gestures.copy(brightness = it)) }
+            Toggle("右侧上下滑动调音量", gestures.volume) { vm.changeGestures(gestures.copy(volume = it)) }
+        }
+    }
+    item {
+        val gestures = vm.gestures
+        val speeds = GestureSettings.HOLD_SPEEDS.map { it to if (it == 0f) "关闭" else speedLabel(it) }
+        MochiListSection(header = "点按") {
+            Toggle("双击两侧快退快进", gestures.doubleTapSeek) { vm.changeGestures(gestures.copy(doubleTapSeek = it)) }
+            Choice("长按倍速", speeds, gestures.holdSpeed) { vm.changeGestures(gestures.copy(holdSpeed = it)) }
+            Toggle("震动反馈", gestures.haptics) { vm.changeGestures(gestures.copy(haptics = it)) }
+        }
+    }
+}
+
+private fun LazyListScope.kernelSettings(vm: SettingsViewModel) {
+    item {
+        val exo = vm.exo
+        val kernels = listOf<Pair<Kernel?, String>>(null to "自动") + Kernel.entries.filter(Kernel::has).map { it to it.label }
+        MochiListSection {
+            Choice("首选内核", kernels, vm.kernel, onPick = vm::chooseKernel)
+            Choice("解码方式", ExoSettings.Decoder.entries.map { it to it.label }, exo.decoder) { vm.changeExo(exo.copy(decoder = it)) }
+            Choice("预读上限", ExoSettings.MAX_BUFFERS.map { it to seconds(it) }, exo.maxBufferMs) { vm.changeExo(exo.copy(maxBufferMs = it)) }
+        }
+    }
+    item {
+        val exo = vm.exo
+        MochiListSection(header = Kernel.Exo.label) {
+            Choice("起播缓冲", ExoSettings.START_BUFFERS.map { it to seconds(it) }, exo.startBufferMs) {
+                vm.changeExo(exo.copy(startBufferMs = it))
+            }
+            Toggle("音频直通", exo.passthrough) { vm.changeExo(exo.copy(passthrough = it)) }
+            Toggle("高精度输出", exo.floatOutput) { vm.changeExo(exo.copy(floatOutput = it)) }
+            Toggle("隧道播放", exo.tunneling) { vm.changeExo(exo.copy(tunneling = it)) }
         }
     }
 }

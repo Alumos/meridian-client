@@ -2,22 +2,21 @@ package app.meridian.client.ui.theme
 
 import android.content.Context
 import android.os.Build
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.expressiveLightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
-import androidx.core.view.WindowCompat
 import app.meridian.client.container
+import ui.feice.mochi.theme.MochiGlass
+import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.darkColorScheme
+import ui.feice.mochi.theme.dynamicMochiColorScheme
+import ui.feice.mochi.theme.lightColorScheme
+import ui.feice.mochi.theme.mochiGlassMaterials
 
 enum class ThemeMode(val label: String) { System("跟随系统"), Light("浅色"), Dark("深色") }
 
@@ -47,30 +46,26 @@ class AppLook(context: Context) {
     }
 }
 
-/** Material 3 Expressive; wallpaper colors on Android 12+, dark as the viewer or the system says. */
+/** Glass bars, menus and sheets; wallpaper colors on Android 12+, dark as the viewer or the system says. */
 @Composable
-fun MeridianTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val look = context.container.look
-    val dark = when (look.theme) {
+fun MeridianTheme(
+    dark: Boolean = when (LocalContext.current.container.look.theme) {
         ThemeMode.System -> isSystemInDarkTheme()
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
-    }
+    },
+    content: @Composable () -> Unit,
+) {
+    val look = LocalContext.current.container.look
     val colors = when {
-        look.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        look.dynamicColor && AppLook.hasDynamicColor -> dynamicMochiColorScheme(dark)
         dark -> darkColorScheme()
-        else -> expressiveLightColorScheme()
+        else -> lightColorScheme()
     }
-    // The system picks icon colors by its own dark mode, which may differ from the app's.
-    LocalActivity.current?.window?.let { window ->
-        SideEffect {
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
-        }
+    // Light or dark with the page and faintly in its colour: left to itself, glass over dark posters
+    // turns dark on a light page, and its icons drown in busy artwork.
+    val glass = remember(colors) {
+        mochiGlassMaterials(MochiGlass(tint = colors.surface.copy(alpha = 0.4f), adaptive = false))
     }
-    MaterialExpressiveTheme(colorScheme = colors, content = content)
+    MochiTheme(colors = colors, materials = glass, content = content)
 }

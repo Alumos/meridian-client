@@ -1,34 +1,17 @@
 package app.meridian.client.ui.discover
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,13 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.DiscoverItem
 import app.meridian.client.api.MeridianClient
@@ -56,10 +37,26 @@ import app.meridian.client.api.TakeOutcome
 import app.meridian.client.api.previewRapid
 import app.meridian.client.api.searchReleases
 import app.meridian.client.api.takeRelease
-import app.meridian.client.ui.LocalBottomBar
+import app.meridian.client.ui.common.Failure
+import app.meridian.client.ui.common.Loading
+import app.meridian.client.ui.common.Notice
+import app.meridian.client.ui.common.Page
+import app.meridian.client.ui.common.Sheet
+import app.meridian.client.ui.common.plus
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.util.Locale
+import ui.feice.mochi.basic.MochiBarButton
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiHorizontalDivider
+import ui.feice.mochi.basic.MochiSheetContent
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
+import ui.feice.mochi.theme.MochiTheme
 
 /** What the sources offer for one title, to add to the library. */
 @Composable
@@ -71,83 +68,62 @@ fun ReleasesScreen(
     onOpenShare: (link: String, code: String?, accountId: String?) -> Unit,
 ) {
     val vm = viewModel { ReleasesViewModel(signedIn.client, item, onSessionExpired) }
-    val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(vm.notice) {
-        vm.notice?.let {
-            vm.notice = null
-            snackbar.showSnackbar(it)
-        }
-    }
     LaunchedEffect(vm.share) {
         vm.share?.let {
             vm.share = null
             onOpenShare(it.link.orEmpty(), it.receiveCode, it.accountId)
         }
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回") }
-                },
-            )
+    val list = rememberLazyListState()
+    val sources = vm.sources
+    Page(
+        item.title,
+        onBack,
+        MochiScrollEdgeDefaults.progress(list),
+        pinnedHeight = if (sources == null) 0.dp else 52.dp,
+        pinned = {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                item { MochiChip("全部", selected = vm.source == null, onClick = { vm.source = null }) }
+                items(sources.orEmpty(), key = { it.instanceId }) {
+                    MochiChip("${it.name} ${it.releases.size}", selected = vm.source == it.instanceId, onClick = { vm.source = it.instanceId })
+                }
+            }
         },
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = LocalBottomBar.current)) },
     ) { padding ->
-        val sources = vm.sources
         when {
-            sources != null -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-                Offers(vm, sources, padding.calculateBottomPadding())
-            }
-            vm.error != null -> Column(
-                Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(vm.error.orEmpty(), style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = vm::load) { Text("重试") }
-            }
-            else -> Box(Modifier.fillMaxSize(), Alignment.Center) { LoadingIndicator() }
+            sources != null -> Offers(vm, sources, list, padding)
+            vm.error != null -> Failure(vm.error.orEmpty(), onRetry = vm::load)
+            else -> Loading()
         }
     }
+    Notice(vm.notice) { vm.notice = null }
     vm.picking?.let { FilePicker(it, vm) }
 }
 
 @Composable
-private fun Offers(vm: ReleasesViewModel, sources: List<ReleaseSource>, bottom: androidx.compose.ui.unit.Dp) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { FilterChip(selected = vm.source == null, onClick = { vm.source = null }, label = { Text("全部") }) }
-        items(sources, key = { it.instanceId }) {
-            FilterChip(
-                selected = vm.source == it.instanceId,
-                onClick = { vm.source = it.instanceId },
-                label = { Text("${it.name} ${it.releases.size}") },
-            )
-        }
-    }
+private fun Offers(vm: ReleasesViewModel, sources: List<ReleaseSource>, list: LazyListState, padding: PaddingValues) {
     val shown = sources.filter { vm.source == null || it.instanceId == vm.source }
     // Offers that match the title first; the rest stay, dimmed, in case the match was wrong.
     val offers = remember(shown) {
         shown.flatMap { source -> source.found.map { Offer(source, it) } }.sortedByDescending { it.release.matched }
     }
-    LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = bottom + LocalBottomBar.current + 24.dp)) {
+    LazyColumn(state = list, contentPadding = padding.plus(horizontal = 20.dp, top = 8.dp, bottom = 24.dp)) {
         items(shown.filter { it.error != null }) {
             Text(
                 "${it.name}：${it.error}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                style = MochiTheme.textStyles.bodyMedium,
+                color = MochiTheme.colorScheme.error,
                 modifier = Modifier.padding(vertical = 10.dp),
             )
         }
         items(offers) {
             OfferRow(it, vm)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            MochiHorizontalDivider()
         }
         if (offers.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) {
-                    Text("没有找到资源", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("没有找到资源", style = MochiTheme.textStyles.bodyLarge, color = MochiTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -163,7 +139,7 @@ private fun OfferRow(offer: Offer, vm: ReleasesViewModel) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(release.title, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(release.title, style = MochiTheme.textStyles.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(
                     release.sizeBytes?.takeIf { it > 0 }?.let(::sizeLabel),
@@ -177,8 +153,8 @@ private fun OfferRow(offer: Offer, vm: ReleasesViewModel) {
                         else -> "$cost 积分"
                     },
                 ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MochiTheme.textStyles.bodySmall,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
             )
         }
         val label = when {
@@ -189,67 +165,49 @@ private fun OfferRow(offer: Offer, vm: ReleasesViewModel) {
             release.delivery == Release.Delivery.Share -> "入库"
             else -> "下载"
         }
-        if (vm.confirming == offer.key) {
-            Button(onClick = { vm.take(offer) }, enabled = vm.busy == null) { Text(label) }
-        } else {
-            FilledTonalButton(onClick = { vm.take(offer) }, enabled = vm.busy == null && offer.key !in vm.taken) {
-                Text(if (vm.busy == offer.key) "…" else label)
-            }
-        }
+        MochiButton(
+            onClick = { vm.take(offer) },
+            enabled = vm.busy == null && offer.key !in vm.taken,
+            style = if (vm.confirming == offer.key) MochiButtonStyle.Filled else MochiButtonStyle.Tonal,
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            minHeight = 40.dp,
+        ) { Text(if (vm.busy == offer.key) "…" else label) }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Which files of a pack to add; what they cost stands over the list. */
 @Composable
 private fun FilePicker(picking: Picking, vm: ReleasesViewModel) {
     var chosen by remember(picking) { mutableStateOf(picking.files.map { it.sha1 }.toSet()) }
-    ModalBottomSheet(onDismissRequest = { vm.picking = null }) {
-        LazyColumn(Modifier.weight(1f, fill = false)) {
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(picking.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        chosen = if (chosen.size == picking.files.size) emptySet() else picking.files.map { it.sha1 }.toSet()
-                    }) { Text(if (chosen.size == picking.files.size) "全不选" else "全选") }
+    val all = chosen.size == picking.files.size
+    val points = picking.files.filter { it.sha1 in chosen }.sumOf { it.points ?: 0 }
+    val cost = picking.offer.release.cost
+    val price = when {
+        points > 0 -> "$points 积分"
+        cost == null -> "积分未标明"
+        cost > 0 -> "$cost 积分"
+        else -> null
+    }
+    Sheet(
+        picking.title,
+        onDismiss = { vm.picking = null },
+        action = { MochiBarButton("入库", onClick = { vm.takeFiles(picking, chosen) }, enabled = chosen.isNotEmpty() && vm.busy == null) },
+    ) {
+        MochiSheetContent {
+            MochiListSection(header = listOfNotNull("已选 ${chosen.size} 个", price).joinToString(" · ")) {
+                MochiListRow(
+                    if (all) "全不选" else "全选",
+                    onClick = { chosen = if (all) emptySet() else picking.files.map { it.sha1 }.toSet() },
+                )
+                picking.files.forEach { file ->
+                    MochiListRow(
+                        file.fileName,
+                        subtitle = listOfNotNull(sizeLabel(file.sizeBytes), file.points?.takeIf { it > 0 }?.let { "$it 积分" }).joinToString(" · "),
+                        onClick = { chosen = if (file.sha1 in chosen) chosen - file.sha1 else chosen + file.sha1 },
+                        checked = file.sha1 in chosen,
+                    )
                 }
             }
-            items(picking.files, key = { it.sha1 }) { file ->
-                val flip = { chosen = if (file.sha1 in chosen) chosen - file.sha1 else chosen + file.sha1 }
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = flip).padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Checkbox(checked = file.sha1 in chosen, onCheckedChange = null)
-                    Column(Modifier.weight(1f)) {
-                        Text(file.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOfNotNull(sizeLabel(file.sizeBytes), file.points?.takeIf { it > 0 }?.let { "$it 积分" }).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-        val points = picking.files.filter { it.sha1 in chosen }.sumOf { it.points ?: 0 }
-        Button(
-            onClick = { vm.takeFiles(picking, chosen) },
-            enabled = chosen.isNotEmpty() && vm.busy == null,
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
-        ) {
-            val cost = picking.offer.release.cost
-            Text(
-                "入库 ${chosen.size} 个" + when {
-                    points > 0 -> " · $points 积分"
-                    cost == null -> " · 积分未标明"
-                    cost > 0 -> " · $cost 积分"
-                    else -> ""
-                },
-            )
         }
     }
 }

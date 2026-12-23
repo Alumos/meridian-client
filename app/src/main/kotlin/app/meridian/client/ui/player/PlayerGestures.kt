@@ -17,10 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,8 +30,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import app.meridian.client.api.formatClock
+import app.meridian.client.ui.common.Icon
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import ui.feice.mochi.basic.MochiProgressBar
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.theme.MochiTheme
 
 /** Which touch gestures the player answers to; [holdSpeed] 0 turns the long press off. */
 data class GestureSettings(
@@ -238,7 +238,7 @@ internal sealed interface GestureHint {
     data class Label(@param:DrawableRes val icon: Int, val text: String) : GestureHint
 }
 
-private fun clock(ms: Long): String = formatClock(ms.toInt()).ifEmpty { "0:00" }
+internal fun clock(ms: Long): String = formatClock(ms.toInt()).ifEmpty { "0:00" }
 
 @Composable
 internal fun GestureHintPill(hint: GestureHint, modifier: Modifier) {
@@ -253,21 +253,21 @@ internal fun GestureHintPill(hint: GestureHint, modifier: Modifier) {
                 Text(
                     "${clock(hint.targetMs)} / ${clock(hint.durationMs)}",
                     color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MochiTheme.textStyles.titleMedium,
                 )
                 Text(
                     (if (delta < 0) "−" else "+") + clock(abs(delta)),
                     color = Color.White.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MochiTheme.textStyles.titleMedium,
                 )
             }
             is GestureHint.Level -> {
                 Icon(painterResource(hint.icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                LinearProgressIndicator(progress = { hint.value }, modifier = Modifier.width(140.dp), drawStopIndicator = {})
+                MochiProgressBar(hint.value, Modifier.width(140.dp), color = Color.White)
             }
             is GestureHint.Label -> {
                 Icon(painterResource(hint.icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                Text(hint.text, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(hint.text, color = Color.White, style = MochiTheme.textStyles.titleMedium)
             }
         }
     }

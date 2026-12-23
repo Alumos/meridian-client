@@ -9,6 +9,7 @@ import app.meridian.client.api.CinemaHome
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.api.MeridianException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 sealed interface HomeState {
@@ -23,8 +24,6 @@ class HomeViewModel(
 ) : ViewModel() {
     var state by mutableStateOf<HomeState>(HomeState.Loading)
         private set
-    var refreshing by mutableStateOf(false)
-        private set
 
     init {
         load()
@@ -34,13 +33,17 @@ class HomeViewModel(
 
     /** Picks up new progress without a spinner; skipped until the first load is done. */
     fun refreshQuietly() {
-        if (state is HomeState.Ready && !loading) load(refresh = true, quiet = true)
+        if (state is HomeState.Ready && !loading) load(refresh = true)
     }
 
-    fun load(refresh: Boolean = false, quiet: Boolean = false) {
+    /** For pulling down: returns once the new page is in. */
+    suspend fun refresh() = load(refresh = true).join()
+
+    /** Loads the page; a [refresh] keeps the old one on screen until then. */
+    fun load(refresh: Boolean = false): Job {
         loading = true
-        if (!refresh) state = HomeState.Loading else if (!quiet) refreshing = true
-        viewModelScope.launch {
+        if (!refresh) state = HomeState.Loading
+        return viewModelScope.launch {
             try {
                 state = HomeState.Ready(client.home())
             } catch (e: CancellationException) {
@@ -53,7 +56,6 @@ class HomeViewModel(
                 }
             } finally {
                 loading = false
-                refreshing = false
             }
         }
     }
