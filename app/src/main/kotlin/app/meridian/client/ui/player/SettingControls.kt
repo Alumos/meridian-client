@@ -1,27 +1,31 @@
 package app.meridian.client.ui.player
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiSlider
+import ui.feice.mochi.basic.MochiSwitch
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.shape.mochiFocusRing
+import ui.feice.mochi.theme.MochiTheme
 
 /* Settings shared by the player's side panel and the settings pages. */
 
@@ -36,29 +40,27 @@ internal fun SubtitleStyleControls(style: SubtitleStyle, onChange: (SubtitleStyl
         onChange(style.copy(shift = it))
     }
     if (style != SubtitleStyle()) {
-        TextButton(onClick = { onChange(SubtitleStyle()) }, modifier = Modifier.padding(horizontal = 12.dp)) {
-            Text("恢复默认")
-        }
+        Defaults { onChange(SubtitleStyle()) }
     }
 }
 
 @Composable
 internal fun DanmakuControls(settings: DanmakuSettings, onChange: (DanmakuSettings) -> Unit, note: String? = null) {
     val set = onChange
-    SwitchRow("弹幕", settings.visible) { set(settings.copy(visible = it)) }
+    Toggle("弹幕", settings.visible) { set(settings.copy(visible = it)) }
     note?.let {
         Text(
             it,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            style = MochiTheme.textStyles.bodySmall,
+            color = MochiTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
     }
     if (!settings.visible) return
-    Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(settings.scroll, onClick = { set(settings.copy(scroll = !settings.scroll)) }, label = { Text("滚动") })
-        FilterChip(settings.atTop, onClick = { set(settings.copy(atTop = !settings.atTop)) }, label = { Text("顶部") })
-        FilterChip(settings.atBottom, onClick = { set(settings.copy(atBottom = !settings.atBottom)) }, label = { Text("底部") })
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MochiChip("滚动", settings.scroll, onClick = { set(settings.copy(scroll = !settings.scroll)) })
+        MochiChip("顶部", settings.atTop, onClick = { set(settings.copy(atTop = !settings.atTop)) })
+        MochiChip("底部", settings.atBottom, onClick = { set(settings.copy(atBottom = !settings.atBottom)) })
     }
     SliderRow("不透明度", settings.opacity, DanmakuSettings.OPACITIES, percent(settings.opacity)) { set(settings.copy(opacity = it)) }
     SliderRow("字号", settings.size, DanmakuSettings.SIZES, percent(settings.size / DanmakuSettings().size)) {
@@ -73,11 +75,9 @@ internal fun DanmakuControls(settings: DanmakuSettings, onChange: (DanmakuSettin
     ) { set(settings.copy(seconds = DanmakuSettings.SECONDS.endInclusive + DanmakuSettings.SECONDS.start - it)) }
     SliderRow("顶部留白", settings.top, DanmakuSettings.TOPS, percent(settings.top)) { set(settings.copy(top = it)) }
     SliderRow("显示区域", settings.area, DanmakuSettings.AREAS, percent(settings.area)) { set(settings.copy(area = it)) }
-    SwitchRow("防重叠", settings.antiOverlap) { set(settings.copy(antiOverlap = it)) }
+    Toggle("防重叠", settings.antiOverlap) { set(settings.copy(antiOverlap = it)) }
     if (settings.copy(visible = true) != DanmakuSettings()) {
-        TextButton(onClick = { set(DanmakuSettings()) }, modifier = Modifier.padding(horizontal = 12.dp)) {
-            Text("恢复默认")
-        }
+        Defaults { set(DanmakuSettings()) }
     }
 }
 
@@ -89,33 +89,49 @@ private fun SliderRow(
     shown: String,
     onChange: (Float) -> Unit,
 ) {
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 2.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(shown, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, style = MochiTheme.textStyles.bodyMedium, modifier = Modifier.weight(1f))
+            Text(shown, style = MochiTheme.textStyles.bodySmall, color = MochiTheme.colorScheme.onSurfaceVariant)
         }
-        val state = remember(range) { SliderState(value.coerceIn(range), 0, range) }
-        // Follows the setting when it changes elsewhere, as when the defaults are put back.
-        SideEffect { if (state.value != value.coerceIn(range)) state.value = value.coerceIn(range) }
-        Slider(
-            state,
-            onValueChange = {
-                state.value = it
-                onChange(it)
-            },
+        val step = (range.endInclusive - range.start) / KEY_STEPS
+        MochiSlider(
+            value.coerceIn(range),
+            onChange,
+            valueRange = range,
+            modifier = Modifier.keySteps { onChange((value + it * step).coerceIn(range)) },
         )
     }
 }
 
-@Composable
-internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    ListItem(
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.toggleable(value = checked, onValueChange = onChange),
-    ) {
-        Text(label)
+/** Lets the arrow keys of a remote move what fingers drag: -1 for left, 1 for right. */
+internal fun Modifier.keySteps(onStep: (Int) -> Unit): Modifier = this
+    .mochiFocusRing()
+    .onKeyEvent { event ->
+        val step = when (event.key) {
+            Key.DirectionLeft -> -1
+            Key.DirectionRight -> 1
+            else -> return@onKeyEvent false
+        }
+        if (event.type == KeyEventType.KeyDown) onStep(step)
+        true
     }
+    .focusable()
+
+/** Free-form controls, such as sliders, on a card like those holding rows. */
+@Composable
+internal fun Card(header: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    MochiListSection(header = header) { Column(Modifier.padding(vertical = 8.dp), content = content) }
+}
+
+@Composable
+internal fun Toggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    MochiListRow(title, onClick = { onChange(!checked) }, trailing = { MochiSwitch(checked, onCheckedChange = onChange) })
+}
+
+@Composable
+private fun Defaults(onClick: () -> Unit) {
+    MochiButton(onClick, style = MochiButtonStyle.Text) { Text("恢复默认") }
 }
 
 private fun times(value: Float) = "%.1f×".format(value)
@@ -124,3 +140,5 @@ private fun percent(value: Float, signed: Boolean = false): String {
     val n = (value * 100).roundToInt()
     return if (signed && n > 0) "+$n%" else "$n%"
 }
+
+private const val KEY_STEPS = 20

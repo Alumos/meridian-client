@@ -1,20 +1,17 @@
 package app.meridian.client.ui.me
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -33,9 +31,17 @@ import app.meridian.client.SignedInScope
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.SessionUser
+import app.meridian.client.ui.common.Icon
+import app.meridian.client.ui.common.Page
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.list.MochiListLeadingStyle
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
+import ui.feice.mochi.theme.MochiTheme
 
 /** Second-level pages under 我的. */
 @Serializable
@@ -61,15 +67,9 @@ fun MeScreen(
     onLogOut: () -> Unit,
 ) {
     val vm = viewModel(key = signedIn.session.token) { AccountViewModel(signedIn.client, onSessionExpired) }
-    val colors = MaterialTheme.colorScheme
-    // The page's name on a square of its color.
-    val entry: (SettingsPage, Int, Color) -> @Composable () -> Unit = { page, icon, color -> { Entry(page.title, icon, color) { onOpen(page) } } }
-    Scaffold { padding ->
-        // No top bar here: rows end below the clock instead of running under it.
-        SettingsColumn(
-            PaddingValues(bottom = padding.calculateBottomPadding()),
-            Modifier.padding(top = padding.calculateTopPadding()),
-        ) {
+    val list = rememberLazyListState()
+    Page("我的", scrolled = MochiScrollEdgeDefaults.progress(list)) { padding ->
+        SettingsColumn(padding, list) {
             item(key = "account") {
                 Account(
                     name = vm.user?.username ?: signedIn.session.username,
@@ -80,55 +80,55 @@ fun MeScreen(
                 )
             }
             item(key = "general") {
-                SectionTitle("通用")
-                Group(
-                    listOf(
-                        entry(SettingsPage.App, R.drawable.ic_palette, Blue),
-                        entry(SettingsPage.Ai, R.drawable.ic_ai, Purple),
-                    ),
-                )
+                MochiListSection(header = "通用") {
+                    Entry(SettingsPage.App, R.drawable.ic_palette, Blue, onOpen)
+                    Entry(SettingsPage.Ai, R.drawable.ic_ai, Purple, onOpen)
+                }
             }
             item(key = "player") {
-                SectionTitle("播放器")
-                Group(
-                    listOf(
-                        entry(SettingsPage.Playback, R.drawable.ic_play, Red),
-                        entry(SettingsPage.Interface, R.drawable.ic_aspect_ratio, Orange),
-                        entry(SettingsPage.Gestures, R.drawable.ic_gesture, Green),
-                    ),
-                )
+                MochiListSection(header = "播放器") {
+                    Entry(SettingsPage.Playback, R.drawable.ic_play, Red, onOpen)
+                    Entry(SettingsPage.Interface, R.drawable.ic_aspect_ratio, Orange, onOpen)
+                    Entry(SettingsPage.Gestures, R.drawable.ic_gesture, Green, onOpen)
+                }
             }
             item(key = "media") {
-                SectionTitle("音视频")
-                Group(
-                    listOf(
-                        entry(SettingsPage.Kernel, R.drawable.ic_movie, Indigo),
-                        entry(SettingsPage.Subtitles, R.drawable.ic_subtitles, Teal),
-                        entry(SettingsPage.Danmaku, R.drawable.ic_danmaku, Pink),
-                    ),
-                )
+                MochiListSection(header = "音视频") {
+                    Entry(SettingsPage.Kernel, R.drawable.ic_movie, Indigo, onOpen)
+                    Entry(SettingsPage.Subtitles, R.drawable.ic_subtitles, Teal, onOpen)
+                    Entry(SettingsPage.Danmaku, R.drawable.ic_danmaku, Pink, onOpen)
+                }
             }
             item(key = "data") {
-                SectionTitle("数据")
-                Group(
-                    listOf(
-                        { Entry("下载管理", R.drawable.ic_download, Blue, onClick = null) },
-                        entry(SettingsPage.Cache, R.drawable.ic_storage, Orange),
-                        entry(SettingsPage.About, R.drawable.ic_info, Grey),
-                    ),
-                )
+                MochiListSection(header = "数据") {
+                    MochiListRow("下载管理", leading = { Tile(R.drawable.ic_download, Blue) }, leadingStyle = MochiListLeadingStyle.Tile, enabled = false)
+                    Entry(SettingsPage.Cache, R.drawable.ic_storage, Orange, onOpen)
+                    Entry(SettingsPage.About, R.drawable.ic_info, Grey, onOpen)
+                }
             }
             item(key = "logout") {
-                Button(
-                    onClick = onLogOut,
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.errorContainer,
-                        contentColor = colors.onErrorContainer,
-                    ),
-                ) { Text("退出登录") }
+                MochiListSection { MochiListRow("退出登录", onClick = onLogOut, destructive = true) }
             }
         }
+    }
+}
+
+/** Opens [page]; its name after a white icon on a square of [color]. */
+@Composable
+private fun Entry(page: SettingsPage, @DrawableRes icon: Int, color: Color, onOpen: (SettingsPage) -> Unit) {
+    MochiListRow(
+        page.title,
+        onClick = { onOpen(page) },
+        leading = { Tile(icon, color) },
+        leadingStyle = MochiListLeadingStyle.Tile,
+        chevron = true,
+    )
+}
+
+@Composable
+private fun Tile(@DrawableRes icon: Int, color: Color) {
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(color), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -151,21 +151,21 @@ private fun Account(name: String, detail: String) {
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
     ) {
         Box(
-            Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            Modifier.size(64.dp).clip(CircleShape).background(MochiTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 name.take(1).uppercase(),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                style = MochiTheme.textStyles.headlineSmall,
+                color = MochiTheme.colorScheme.onPrimaryContainer,
             )
         }
         Column {
-            Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = MochiTheme.textStyles.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 detail,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MochiTheme.textStyles.bodyMedium,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

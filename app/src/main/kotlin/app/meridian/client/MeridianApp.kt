@@ -1,13 +1,17 @@
 package app.meridian.client
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.LruCache
+import androidx.core.content.getSystemService
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.data.Session
 import app.meridian.client.data.SessionStore
 import app.meridian.client.ui.theme.AppLook
+import app.meridian.client.update.Updater
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.gif.AnimatedImageDecoder
@@ -17,12 +21,14 @@ import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
+import ui.feice.mochi.theme.MochiGraphics
+import ui.feice.mochi.theme.MochiGraphicsLevel
 
 class MeridianApp : Application() {
     lateinit var container: AppContainer
@@ -31,6 +37,10 @@ class MeridianApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Refracting glass costs a shader pass per frame, more than TV boxes and entry phones can spare.
+        if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) || getSystemService<ActivityManager>()?.isLowRamDevice == true) {
+            MochiGraphics.level = MochiGraphicsLevel.Mid
+        }
     }
 }
 
@@ -42,6 +52,8 @@ class AppContainer(private val context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val look = AppLook(context)
+
+    val updater = Updater(context, appScope)
 
     /** Subtitle translations made so far, by language, model and text. */
     val translations = LruCache<String, String>(8_000)

@@ -1,9 +1,15 @@
 package app.meridian.client.ui.common
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -58,3 +64,17 @@ internal fun tinted(seed: Color?, surface: Color): Color {
     return Color(ColorUtils.HSLToColor(hsl))
 }
 
+
+/** Over artwork at the top of a page: a veil of the [page] colour behind the clock, clear until [clear], then into that colour. */
+internal fun Modifier.fadeInto(page: State<Color>, clear: Float, nearly: Float): Modifier = drawBehind {
+    val color = page.value
+    drawRect(
+        Brush.verticalGradient(
+            0f to color.copy(alpha = 0.6f),
+            0.16f to Color.Transparent,
+            clear to Color.Transparent,
+            nearly to color.copy(alpha = 0.88f),
+            1f to color,
+        ),
+    )
+}

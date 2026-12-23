@@ -1,7 +1,6 @@
 package app.meridian.client.ui.common
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +17,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -40,13 +35,14 @@ import androidx.compose.ui.unit.dp
 import app.meridian.client.api.CollectionSummary
 import app.meridian.client.api.ItemCard
 import app.meridian.client.api.MeridianException
-import app.meridian.client.ui.LocalBottomBar
 import app.meridian.client.ui.LocalSignedIn
 import coil3.compose.AsyncImage
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import java.util.Locale
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.theme.MochiTheme
 
 /**
  * Loads a list one page at a time. A [reset] drops whatever is in flight, so answers to an
@@ -152,12 +148,7 @@ fun <T> PagedGrid(
         LazyVerticalGrid(
             columns = columns,
             state = state,
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = contentPadding.calculateTopPadding() + 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + LocalBottomBar.current + 24.dp,
-            ),
+            contentPadding = contentPadding.plus(horizontal = 16.dp, top = 8.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -165,27 +156,20 @@ fun <T> PagedGrid(
             items(pager.items, key = key) { tile(it) }
             if (pager.loading && pager.items.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { LoadingIndicator() }
+                    Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { Spinner() }
                 }
             }
         }
         val error = pager.error
         when {
             pager.items.isNotEmpty() -> Unit
-            error != null -> Column(
-                Modifier.align(Alignment.Center).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(error, style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = { pager.reset() }) { Text("重试") }
-            }
-            pager.loading -> LoadingIndicator(Modifier.align(Alignment.Center))
+            error != null -> Failure(error, onRetry = { pager.reset() })
+            pager.loading -> Loading()
             pager.total == 0L && empty != null -> Text(
                 empty,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                style = MochiTheme.textStyles.bodyLarge,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.Center).padding(pagePadding()).padding(24.dp),
             )
         }
     }
@@ -218,6 +202,7 @@ fun CollectionTile(collection: CollectionSummary, onOpen: (CollectionSummary) ->
     )
 }
 
+/** Rounded like the artwork on top, nearly square under the text so no glyph is cut. */
 internal val TileShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
 
 @Composable
@@ -231,7 +216,7 @@ private fun Tile(
     modifier: Modifier,
 ) {
     val signedIn = LocalSignedIn.current
-    Column(modifier.clip(TileShape).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.tappable(TileShape, onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
             AsyncImage(
                 model = signedIn.client.imageUrl(image, 342),
@@ -241,19 +226,19 @@ private fun Tile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)
-                    .clip(MaterialTheme.shapes.large)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    .clip(MochiTheme.shapes.large)
+                    .background(MochiTheme.colorScheme.surfaceContainerHigh),
             )
             topEnd?.let { Badge(it, Modifier.align(Alignment.TopEnd).padding(6.dp), round = true) }
             bottomEnd?.let { Badge(it, Modifier.align(Alignment.BottomEnd).padding(6.dp), round = false) }
         }
         Column {
-            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MochiTheme.textStyles.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MochiTheme.textStyles.bodySmall,
+                    color = MochiTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -267,7 +252,7 @@ private fun Tile(
 internal fun Badge(text: String, modifier: Modifier, round: Boolean) {
     Text(
         text,
-        style = MaterialTheme.typography.labelMedium,
+        style = MochiTheme.textStyles.labelMedium,
         color = Color.White,
         modifier = modifier
             .clip(if (round) RoundedCornerShape(50) else RoundedCornerShape(8.dp))

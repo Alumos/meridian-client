@@ -1,6 +1,7 @@
 package app.meridian.client.ui.login
 
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,15 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,14 +33,20 @@ import app.meridian.client.AppContainer
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.normalizeServerUrl
 import app.meridian.client.data.Session
+import app.meridian.client.ui.common.Spinner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiTextField
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.theme.MochiDefaults
+import ui.feice.mochi.theme.MochiTheme
 
 class LoginViewModel(private val container: AppContainer) : ViewModel() {
     var server by mutableStateOf("")
     var username by mutableStateOf("")
-    val password = TextFieldState()
+    var password by mutableStateOf("")
     var busy by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -58,7 +59,7 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     val canSubmit: Boolean
-        get() = !busy && server.isNotBlank() && username.isNotBlank() && password.text.isNotEmpty()
+        get() = !busy && server.isNotBlank() && username.isNotBlank() && password.isNotEmpty()
 
     fun submit() {
         if (!canSubmit) return
@@ -71,7 +72,7 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 container.anonymousClient(base).use { client ->
-                    val signed = client.login(username.trim(), password.text.toString(), Build.MODEL)
+                    val signed = client.login(username.trim(), password, Build.MODEL)
                     container.sessions.save(Session(base, signed.token, signed.user.username))
                 }
             } catch (e: CancellationException) {
@@ -93,6 +94,7 @@ fun LoginScreen(container: AppContainer) {
     Box(
         Modifier
             .fillMaxSize()
+            .background(MochiDefaults.groupedBackground())
             .safeDrawingPadding()
             .imePadding()
             .verticalScroll(rememberScrollState()),
@@ -105,43 +107,36 @@ fun LoginScreen(container: AppContainer) {
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Meridian", style = MaterialTheme.typography.displaySmall)
+            Text("Meridian", style = MochiTheme.textStyles.displaySmall)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
+            MochiTextField(
                 value = vm.server,
                 onValueChange = { vm.server = it },
-                label = { Text("服务器地址") },
-                placeholder = { Text("192.168.1.2:8080") },
-                singleLine = true,
+                placeholder = "服务器地址，如 192.168.1.2:8080",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            MochiTextField(
                 value = vm.username,
                 onValueChange = { vm.username = it },
-                label = { Text("用户名") },
-                singleLine = true,
+                placeholder = "用户名",
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedSecureTextField(
-                state = vm.password,
-                label = { Text("密码") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                onKeyboardAction = { vm.submit() },
+            MochiTextField(
+                value = vm.password,
+                onValueChange = { vm.password = it },
+                placeholder = "密码",
+                secure = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { vm.submit() }),
                 modifier = Modifier.fillMaxWidth(),
             )
             vm.error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                Text(it, color = MochiTheme.colorScheme.error, style = MochiTheme.textStyles.bodyMedium)
             }
-            Button(
-                onClick = vm::submit,
-                enabled = vm.canSubmit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-            ) {
-                if (vm.busy) LoadingIndicator(Modifier.height(32.dp)) else Text("登录")
+            MochiButton(onClick = vm::submit, enabled = vm.canSubmit, minHeight = 56.dp, modifier = Modifier.fillMaxWidth()) {
+                if (vm.busy) Spinner() else Text("登录")
             }
         }
     }

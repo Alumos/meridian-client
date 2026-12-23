@@ -9,15 +9,17 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 ## 模块
 
 - `:core:api`：纯 Kotlin（JVM）模块，Ktor 客户端和接口模型，不依赖 Android，以后可以改成 KMP 给 iPhone 用；
-- `:app`：Android 应用，Compose + Material 3 Expressive（`MaterialExpressiveTheme`），Android 12 以上用系统动态取色。
+- `:app`：Android 应用，Compose + [mochi-compose](https://github.com/feice11/mochi-compose)（液态玻璃组件库，Apache-2.0），Android 12 以上用系统动态取色。不用 Material 3，也不要再引入。
 
 ## 构建环境（Mac 原生）
 
 宿主机只用 `mise`。JDK、Android SDK、Gradle 缓存和模拟器全部放在 `~/.cache/meridian-client`，路径由 `mise.toml` 的 `[env]` 指定，不碰 `~/.android`、`~/.gradle`。
 
 - 首次：`mise install`（Temurin 17），再 `mise run setup-sdk`（下载并校验 cmdline-tools，安装 platform-tools、android-36、android-37.1、build-tools 36.0.0）；
-- 构建：`mise run apk`，产物在 `app/build/outputs/apk/debug/`，按 ABI 拆成 `arm64-v8a`、`armeabi-v7a` 和 `universal` 三个包；
+- 构建：`mise run apk`，产物在 `app/build/outputs/apk/release/`，按 ABI 拆成 `arm64-v8a`、`armeabi-v7a` 和 `universal` 三个包；
 - mpv 内核：`mise run libmpv` 从官方源码编译 libmpv（首次会下载 NDK，每个 ABI 约 1 分半），产物在 `~/.cache/meridian-client/libmpv/jniLibs`，由 `app/build.gradle.kts` 打进包里。没跑过也能构建，只是应用里没有 mpv；容器构建目前就是这样；
+- 安装包是 `release` 构建：R8 优化但不混淆，仍用 debug 密钥签名，才能覆盖安装以前的版本。Compose 在可调试的包里慢几倍，流畅度只能用 `release` 判断；`assembleDebug` 只用于调试。`proguard-rules.pro` 保留了 mpv 的 JNI 入口，改动 `native/mpv_jni.c` 查找的名字时要同步；
+- `app/src/main/baseline-prof.txt` 让系统提前编译应用和 mochi 的代码，否则第一次打开页面会掉帧。侧载安装时要等系统空闲后才会编译；
 - 检查：`mise run check`（单元测试 + Lint，Lint 必须零问题）；
 - 模拟器：`android --no-metrics emulator create medium_phone` 建机，`android --no-metrics emulator start medium_phone` 启动，`adb install -r` 安装；AVD 放在 `ANDROID_AVD_HOME`；
 - 卸载：`rm -rf ~/.cache/meridian-client`，再 `mise uninstall java@temurin-17`。
@@ -30,7 +32,9 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` 在推送到 `main`、提交 PR 或手动触发时运行：编译 libmpv（按脚本、补丁和 `native/` 的内容缓存），跑单元测试和 Lint，打三个 debug 包并作为构建产物上传。Action 固定到提交号，升级时连同后面的版本注释一起改。推送到 `main` 或 `v*` 标签时，构建通过后自动发 Release。签名用仓库 secret `DEBUG_KEYSTORE`（debug.keystore 的 base64）；没有它时每次都是新签名，装之前要先卸载旧包。
+`.github/workflows/build.yml` 在推送到 `main`、提交 PR 或手动触发时运行：编译 libmpv（按脚本、补丁和 `native/` 的内容缓存），跑单元测试和 Lint，打三个优化过的安装包并作为构建产物上传。Action 固定到提交号，升级时连同后面的版本注释一起改。推送到 `main` 或 `v*` 标签时，构建通过后自动发 Release。签名用仓库 secret `DEBUG_KEYSTORE`（debug.keystore 的 base64）；没有它时每次都是新签名，装之前要先卸载旧包。
+
+每次构建用工作流的运行编号作为 `versionCode`，`versionName` 与发布标签相同（`build-N` 或 `v*`）；本机构建固定是 1 和 `dev`。发布时除三个安装包外还附带 `latest.json`（版本号、各安装包的文件名、大小和 SHA-256），应用靠它检测更新，格式见 `update/Release.kt`，改动时两边要一起改，并保证旧版应用仍能读。
 
 ## 版本约束
 
@@ -45,6 +49,13 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 - 令牌存在 DataStore，`data_extraction_rules.xml` 排除了云备份和设备迁移；
 - 成功响应是 `{data, request_id}`，错误是 problem+json，统一转成 `MeridianException`；
 - 图片走 `/api/v1/images/{sha256}?w=`，Coil 复用同一个 Ktor 客户端，自动带上令牌。
+
+## 应用内更新（`update/`）
+
+- 启动时最多 12 小时查一次，「关于」页可以手动查。镜像 `gh-proxy.com` 和 GitHub 直连同时查，取版本号大的，避免镜像缓存了旧清单；下载先走镜像，失败再走直连。本机构建（`versionCode` 为 1）不自动检查。
+- 镜像是第三方，所以下载后先核对 SHA-256，再核对包名、签名和版本号，全部通过才交给系统安装器。这几步不要省略。下载地址由应用自己拼，不采用清单里的地址。
+- 更新请求用单独的 HTTP 客户端，不带任何令牌。
+- 签名密钥一旦更换，已安装的应用就无法更新，只能卸载重装。
 
 ## 播放器
 
@@ -75,7 +86,8 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
   - 整层统一设置透明度，描边和填充都按不透明画。填充那一遍必须显式传 `drawStyle = Fill`：`TextLayoutResult` 会记住上一次的描边设置，不传的话字会变成空心。
 - **画面缩放**：`ContentFrame` 默认用 SurfaceView，`graphicsLayer` 的变换对它无效，所以缩放和平移改成给它一个放大或缩小、带偏移的布局框（`PictureLayout.pictureFrame`，0.5 到 4 倍，缩小后居中）。字幕和弹幕跟着画面的可见区域走。
 - **手势**（`PlayerGestures.kt`，归类和落点有单元测试）：横滑调进度（滑满一屏 2 分钟，松手才跳转），左侧竖滑调亮度（只改播放器窗口，退出后恢复），右侧竖滑调音量，双击中间暂停或播放、两侧快退快进，长按临时倍速，双指缩放；画面放大后单指改为平移。所有手势由一个检测器统一处理，不要拆成多个 `pointerInput`，否则滑动会同时触发单击。距屏幕边缘 24dp 内开始的滑动留给系统。开关存在 `gesture_*`，打开播放器时读取。
-- **面板**：画质、字幕、倍速、画面、弹幕都在右侧滑出的面板里选。横屏下的 `ModalBottomSheet` 只能开到半高，还会把状态栏带出来，不要换回去。
+- **面板**：画质、字幕、倍速、画面、弹幕都在右侧滑出的面板里选。不要换成底部弹层：横屏下高度不够，还可能把状态栏带出来。面板打开时控制栏收起。
+- **控制栏**（`PlayerControls.kt`）：按钮状态来自 `media3-ui-compose` 的 `remember…State`。进度条是自己画的：点哪跳哪、显示缓冲、支持方向键，拖动时控制栏不会自动隐藏；mochi 的滑块只能相对拖动，不适合这里。播放器始终用深色主题（`MeridianTheme(dark = true)`）。用遥控器操作时必须始终有控件持有焦点，否则按键传不进播放页：`Modifier.takesFocus` 让控制栏的播放键、面板的第一项、出错时的「重试」、控制栏收起时的「跳过片头」或画面本身依次接住焦点。控制栏收起时按任意方向键会叫出控制栏，每次按键都会推迟自动隐藏。
 - **画中画**：`PlayerActivity` 是 `singleTask`，新的播放请求走 `onNewIntent`。播放中自动进小窗（Android 12 以上用 `setAutoEnterEnabled`，更早用 `onUserLeaveHint`），小窗的播放控制来自 MediaSession；小窗关闭时 finish。Lint 要求 `setAutoEnterEnabled`/`setSourceRectHint` 直接调用，不能包在变量里。
 - **两个内核**（`Kernel.kt`，选择规则有单元测试）：
   - **选择**：自动时默认 ExoPlayer，因为系统解码直接上屏，最省电，HDR 也由屏幕原样显示。这几种情况用 mpv：原盘；杜比视界 Profile 5 而设备没有对应解码器（否则偏绿偏紫）；HDR 片源而屏幕不支持 HDR（由 mpv 映射成 SDR）。设置里可以固定一个，播放器「画面」面板可以临时换。转码画质一律用 ExoPlayer。
@@ -90,7 +102,7 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
   - `scripts/patches/ffmpeg-stuck-mediacodec.patch`：FFmpeg 在硬件解码器卡死时会无限等待，补丁加了 3 秒时限，mpv 随后自己改用软解。
 - **libmpv 的许可**：mpv 以 `-Dgpl=false` 编译，FFmpeg 不开 GPL 和 nonfree（脚本会检查），合起来是 LGPL-2.1。升级或增加库时要同步 `Licenses.kt` 和 `assets/licenses/`。
 - **原盘**（`disc/`，有单元测试）：服务端给的播放地址以 `.iso` 结尾时，客户端自己读 UDF（含蓝光的元数据分区），从 MPLS 里挑主影片，多段拼成一部；DVD 取最大的一组 VOB。轨道语言写在播放列表里，按 PID 对应。有版权加密的盘会直接提示。`BDMV`/`VIDEO_TS` 文件夹形式服务端不入库，所以放不了；ISO 也不能转码。Media3 会把蓝光 LPCM 音轨（类型 0x80）当成 MPEG-2 视频而打不开，这时会退回 mpv。
-- **偏好**：都存在 SharedPreferences `player` 里，读写放在 `PlayerPrefs`、`PlayerOptions`（续播、自动下一集、跳过片头片尾、画中画、快进快退步长、控制栏）和各自的设置类：画面模式、自动开启的字幕语言（`subtitle_language`）、字幕样式（`subtitle_*`）、弹幕设置（`danmaku_*`）。步长和字幕语言在打开播放器时读取。字幕样式和弹幕的调节控件（`SettingControls.kt`）由播放器面板和设置页共用，不要各写一份。
+- **偏好**：都存在 SharedPreferences `player` 里，读写放在 `PlayerPrefs`、`PlayerOptions`（续播、自动下一集、跳过片头片尾、画中画、快进快退步长、控制栏）和各自的设置类：画面模式、自动开启的字幕语言（`subtitle_language`）、字幕样式（`subtitle_*`）、弹幕设置（`danmaku_*`）。步长和字幕语言在打开播放器时读取。字幕样式和弹幕的调节控件（`SettingControls.kt`）由播放器面板和设置页共用，不要各写一份；滑块要带 `keySteps`，电视遥控器才能调。
 
 **模拟器的限制**：mpv 的硬解在模拟器上一定卡死（几秒后自动改软解），要测 mpv 就把解码方式设成软解。模拟器的硬件 H.264 解码器（`c2.goldfish.h264.decoder`）经常不出首帧，或把画面画到错误的位置；换成软件解码器，屏幕也不刷新（只丢了几帧、位置照常推进，屏幕截图却一直是同一帧）。所以模拟器只能用来验证网络、续播、切换画质和界面，画面效果必须在真机上确认。
 
@@ -99,12 +111,20 @@ Meridian 的原生客户端，一个 APK 同时跑手机、平板和电视。服
 界面重在布局本身，不加多余的辅助标签和说明文字。
 
 - **导航**：登录后有首页、片库、发现、搜索、我的五个标签（`MeridianRoot`）。窗口宽度达到 medium（横屏手机、平板）时用侧栏，否则用底栏。每个标签用 `rememberDecoratedNavEntries` 维护自己的返回栈，切走后保留滚动位置和 ViewModel；显示时是「首页根部 + 当前标签的栈」，所以在其他标签的根部按返回会回到首页。再点一次当前标签会退回该标签的根部。详情、设置等页面压进当前标签的栈。
-- **转场**（`PageTransitions.kt`）：同一标签内进入和返回都是整页横向滑动，下层轻微视差并压暗；手势返回用线性进度跟手，从右边缘滑则反向。切换标签只做短淡入淡出，`Scene.tab()` 用来区分两者。不要去掉 `predictivePopTransitionSpec`：Navigation 3 的默认效果是把页面直角缩到 70%。压进栈的页面底色必须不透明，包括加载状态，否则滑动时会露出下层。
-- **底栏**：手机竖屏的底栏是悬浮在内容上的胶囊（`FloatingBar`），内容铺满全屏。它占的高度通过 `LocalBottomBar` 下发，每个可滚动列表的底部留白都要加上它，否则最后一行会被遮住；侧栏布局下它是 0。
+- **转场**（`MeridianRoot`）：切换标签、进入和返回都是 0.2 秒的淡入淡出，没有位移，手势返回也一样。不要去掉 `predictivePopTransitionSpec`：Navigation 3 的默认效果会缩小页面。压进栈的页面底色必须不透明，包括加载状态。
+- **底栏和侧栏**：窗口宽度不到 600dp 时是居中的玻璃底栏（`MochiTabBar`，宽度由项目数决定，不铺满屏幕），否则是左侧悬浮的玻璃侧栏。两者都浮在内容上，共用同一个 `NavDisplay`，所以旋转屏幕会保留页面和滚动位置。占用的空间通过 `LocalBottomBar`、`LocalSideBar` 下发，页面用 `Page` 或 `pagePadding` 留白；图片可以铺到栏的下面。
+- **液态玻璃**：
+  - 玻璃层必须是内容的兄弟节点，画在 `mochiBackdropSource` 之后；菜单、弹窗、弹层从 `MeridianRoot` 最外层的 `MochiNavHost` 取背景。页面正文里的按钮不用玻璃，用半透明底色（`veiledButton()`）。
+  - `Theme.kt` 关掉了玻璃的 `adaptive` 并加了一层淡淡的页面底色。打开它，浅色页面的底栏会因为背后是深色海报而变黑。
+  - 播放画面是 SurfaceView，玻璃采不到它的像素，所以播放器的按钮和面板用半透明纯色。
+  - 电视和低内存设备在 `MeridianApp` 里降低效果等级。
+- **共用部件**：页面骨架 `Page`、`Segments`、`BarMenu`、`Icon` 在 `ui/common/Page.kt`，弹层 `Sheet`、提示 `Notice`、输入框 `Field` 在 `ui/common/Overlays.kt`。MochiButton 自带 8dp 间距，图标和文字之间不要再加 `Spacer`。
+- **点击**：可点的卡片和行用 `Modifier.tappable(shape)`（按压光感，遥控器选中时有焦点框），不要直接用 `clickable`，Lint 会报。
+- **流畅度**：`MainActivity` 冷启动时申请同分辨率下最高的刷新率。随滚动或翻页变化的颜色和透明度只在绘制阶段读取（`drawBehind`、`graphicsLayer {}`），不要在组合里读，否则整页每帧重组。
 - **首页**：顶部是铺满的主视觉，取自 `hero_items`，竖屏用海报，宽屏用背景图，每 6 秒自动翻页，滚出屏幕时暂停。整页底色取自当前海报（Palette 取色，压低饱和度，深色和浅色主题分别固定明度），翻页时渐变过渡。主视觉滚走后，状态栏下补一层底色，避免时间压在内容上。下面依次是继续观看、接下来、媒体库卡片、最近添加、收藏和各媒体库的货架。媒体库卡片是 16:9，优先显示服务端的媒体库封面（`/libraries/{id}/cover`，可能是 GIF 动图，上面已经画了库名）；没有封面（404）时显示库名、作品数和三张扇形海报。卡片底色用文字色的半透明叠层，以便随页面着色。点媒体库卡片或货架标题会进入该库的作品列表。
 - **片名 Logo**（`ui/common/TitleArt.kt`）：首页主视觉和详情页优先显示 `metadata_json.logo_sha` 指向的艺术字，没有或加载失败时显示文字片名。几乎只有一种灰度的 Logo（纯白、纯黑）会染成文字色，否则白字在浅色主题的浅底上看不见；带颜色或带描边的保持原样。
 - **收藏**：首页右上角的心形按钮和「收藏」一排的标题都进入 `FavoritesScreen`（`cinema/items?favorites=true`）。回到这一页时用 `Pager.refresh()` 重新读第一页，旧列表留到新结果返回。
-- **片库**：标签根部是媒体库封面的两列 16:9 网格（`LibrariesScreen`），点进去是作品列表（`BrowseRoute`，右上角按钮打开全部作品，顶栏标题可以切换媒体库）。筛选条分全部、电影、剧集、动画、合集。作品和合集都用 `ui/common` 的 `Pager` 分页（每页 60），滚到离末尾 12 个时加载下一页；换筛选时旧请求的结果会被丢弃。
+- **片库**：标签根部是媒体库封面的 16:9 网格（手机两列，平板更多）（`LibrariesScreen`），点进去是作品列表（`BrowseRoute`，右上角按钮打开全部作品；作品列表右上角的菜单切换媒体库和排序）。分段控件分全部、电影、剧集、动画、合集。作品和合集都用 `ui/common` 的 `Pager` 分页（每页 60），滚到离末尾 12 个时加载下一页；换筛选时旧请求的结果会被丢弃。
 - **继续观看**：首页那一排用 `cinema/home`，服务端固定最多 12 条；完整列表（`ContinueScreen`）改用服务端的 Emby 兼容接口，同一个令牌，条数由客户端指定。详情页的类似作品也来自 Emby 兼容接口。
 - **发现**（`ui/discover/`）：片单、订阅、日历、求片四栏，搜索框也接受分享链接；从作品进入资源列表后可以入库、秒传、转存。站外图片用不带令牌的 `outsideImages` 加载，不要换成默认的图片加载器。
 - **搜索**：输入停顿 300 毫秒后同时查作品（`cinema/items?q=`，服务端按匹配度排序）和合集。合集通常比作品晚返回，插到顶部时网格要回到顶部，否则合集行会被顶出屏幕。

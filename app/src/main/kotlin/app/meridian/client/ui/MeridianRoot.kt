@@ -1,28 +1,25 @@
 package app.meridian.client.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -34,7 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -42,16 +42,15 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
-import androidx.navigationevent.NavigationEvent
-import androidx.window.core.layout.WindowSizeClass
 import app.meridian.client.AppContainer
 import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.CollectionSummary
 import app.meridian.client.api.DiscoverItem
 import app.meridian.client.data.Session
+import app.meridian.client.ui.common.Icon
+import app.meridian.client.ui.common.Loading
 import app.meridian.client.ui.detail.DetailScreen
 import app.meridian.client.ui.discover.DiscoverScreen
 import app.meridian.client.ui.discover.ReleasesScreen
@@ -68,11 +67,23 @@ import app.meridian.client.ui.me.SettingsPage
 import app.meridian.client.ui.me.SettingsScreen
 import app.meridian.client.ui.player.PlayerActivity
 import app.meridian.client.ui.search.SearchScreen
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import ui.feice.mochi.basic.MochiTabBar
+import ui.feice.mochi.basic.MochiTabBarDefaults
+import ui.feice.mochi.basic.MochiTabItem
+import ui.feice.mochi.effect.glass.LocalMochiBackdrop
+import ui.feice.mochi.effect.glass.mochiBackdropSource
+import ui.feice.mochi.effect.glass.rememberMochiBackdrop
+import ui.feice.mochi.navigation.MochiNavHost
+import ui.feice.mochi.navigation.MochiNavigationRail
+import ui.feice.mochi.navigation.MochiNavigationRailDefaults
+import ui.feice.mochi.navigation.rememberMochiNavigator
+import ui.feice.mochi.theme.MochiDefaults
 
 /** Sentinel for "the stored session has not been read yet". */
-private val Loading = Session("", "", "")
+private val Pending = Session("", "", "")
 
 @Serializable
 data object HomeRoute : NavKey
@@ -125,10 +136,11 @@ private enum class Tab(val label: String, val root: NavKey, @DrawableRes val ico
 
 @Composable
 fun MeridianRoot(container: AppContainer) {
-    val session by container.sessions.session.collectAsStateWithLifecycle(initialValue = Loading)
-    Surface(Modifier.fillMaxSize()) {
+    val session by container.sessions.session.collectAsStateWithLifecycle(initialValue = Pending)
+    // Its one page is the whole app: menus, dialogs and sheets refract what this host has drawn.
+    MochiNavHost(rememberMochiNavigator("app")) {
         when (val current = session) {
-            Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
+            Pending -> Loading(Modifier.background(MochiDefaults.groupedBackground()))
             null -> LoginScreen(container)
             else -> {
                 val signedIn = remember(current) { container.signedIn(current) }
@@ -141,7 +153,9 @@ fun MeridianRoot(container: AppContainer) {
 }
 
 /**
- * Bottom bar on phones, rail on tablets and in landscape. Every tab keeps its own stack, scroll
+ * Pages fill the window under a floating glass bar: at the bottom on phones, at the side on tablets
+ * and in landscape. Both share one [NavDisplay], so turning the device keeps every page as it was.
+ * Every tab keeps its own stack, scroll
  * positions and view models while another tab is shown; Back at the root of a tab returns to 首页.
  */
 @Composable
@@ -284,8 +298,6 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
     // Under another tab only the home root sits below it, so one item open in two tabs never repeats.
     val shown = if (tab == Tab.Home) home else home.take(1) + entries.getValue(tab)
 
-    // A rail whenever the window is wide, so landscape phones keep their height for the picture.
-    val wide = currentWindowAdaptiveInfo().windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
     val select: (Tab) -> Unit = { t ->
         if (t == tab) {
             val stack = stacks.getValue(t)
@@ -294,85 +306,61 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
             tab = t
         }
     }
-    val display: @Composable () -> Unit = {
-        NavDisplay(
-            entries = shown,
-            onBack = {
-                val stack = stacks.getValue(tab)
-                if (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = Tab.Home
-            },
-            transitionSpec = { if (initialState.tab() == targetState.tab()) pushPage() else switchTab() },
-            popTransitionSpec = { if (initialState.tab() == targetState.tab()) popPage() else switchTab() },
-            predictivePopTransitionSpec = { edge ->
-                if (initialState.tab() == targetState.tab()) {
-                    popPage(gesture = true, fromRight = edge == NavigationEvent.EDGE_RIGHT)
-                } else {
-                    switchTab()
-                }
-            },
-        )
-    }
-    if (wide) {
-        NavigationSuiteScaffold(
-            layoutType = NavigationSuiteType.NavigationRail,
-            navigationSuiteItems = {
-                Tab.entries.forEach { t ->
-                    val selected = t == tab
-                    item(
-                        selected = selected,
-                        onClick = { select(t) },
-                        icon = { Icon(painterResource(if (selected) t.selectedIcon else t.icon), contentDescription = null) },
-                        label = { Text(t.label) },
-                    )
-                }
-            },
-            content = display,
-        )
-    } else {
-        // Pages run edge to edge under a floating bar, as the artwork on 首页 should.
-        Box(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalBottomBar provides FloatingBarSpace, content = display)
-            FloatingBar(
-                selected = tab,
-                onSelect = select,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp),
-            )
-        }
-    }
-}
-
-/** The tab a scene belongs to: other tabs' roots sit right above the home root (see `shown`). */
-private fun Scene<NavKey>.tab(): Tab {
-    val second = (previousEntries + entries).getOrNull(1) ?: return Tab.Home
-    return Tab.entries.firstOrNull { it.root.toString() == second.contentKey } ?: Tab.Home
-}
-
-private val FloatingBarSpace = 88.dp
-
-@Composable
-private fun FloatingBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
-        shadowElevation = 8.dp,
+    // The side whenever the window is wide, so landscape phones keep their height for the picture.
+    val wide = LocalWindowInfo.current.containerDpSize.width >= WideWindow
+    val side = WindowInsets.displayCutout.union(WindowInsets.systemBars).only(WindowInsetsSides.Start)
+    val sidePadding = side.asPaddingValues().calculateStartPadding(LocalLayoutDirection.current)
+    val backdrop = rememberMochiBackdrop()
+    CompositionLocalProvider(
+        LocalBottomBar provides if (wide) 0.dp else BottomBar.height + BarMargin,
+        LocalSideBar provides if (wide) sidePadding + MochiNavigationRailDefaults.Width else 0.dp,
     ) {
-        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Tab.entries.forEach { t ->
-                val on = t == selected
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                        .selectable(selected = on, role = Role.Tab, onClick = { onSelect(t) })
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    val tint = if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                    Icon(painterResource(if (on) t.selectedIcon else t.icon), contentDescription = null, tint = tint)
-                    Text(t.label, style = MaterialTheme.typography.labelMedium, color = tint)
+        Box(Modifier.fillMaxSize()) {
+            NavDisplay(
+                entries = shown,
+                onBack = {
+                    val stack = stacks.getValue(tab)
+                    if (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = Tab.Home
+                },
+                modifier = Modifier.mochiBackdropSource(backdrop),
+                // Pages are opaque, so the one on top fades over the other, which stays whole beneath it.
+                transitionSpec = { fadeIn(tween(FadeMillis)) togetherWith ExitTransition.KeepUntilTransitionsFinished },
+                popTransitionSpec = { EnterTransition.None togetherWith fadeOut(tween(FadeMillis)) },
+                predictivePopTransitionSpec = { EnterTransition.None togetherWith fadeOut(tween(FadeMillis, easing = LinearEasing)) },
+            )
+            CompositionLocalProvider(LocalMochiBackdrop provides backdrop) {
+                if (wide) {
+                    MochiNavigationRail(
+                        items = TabItems,
+                        selectedIndex = tab.ordinal,
+                        onSelect = { select(Tab.entries[it]) },
+                        preset = MochiNavigationRailDefaults.FloatingPreset,
+                        modifier = Modifier.align(Alignment.CenterStart).windowInsetsPadding(side),
+                    )
+                } else {
+                    MochiTabBar(
+                        selectedIndex = tab.ordinal,
+                        onSelect = { select(Tab.entries[it]) },
+                        onReselect = { select(Tab.entries[it]) },
+                        items = TabItems,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        behavior = BottomBar,
+                    )
                 }
             }
         }
     }
 }
+
+private const val FadeMillis = 200
+private val WideWindow = 600.dp
+private val BarMargin = 16.dp
+
+/** A capsule in the middle, about three quarters of a phone wide. */
+private val BottomBar = MochiTabBarDefaults.behavior(height = 60.dp, itemWidth = 62.dp)
+
+private val TabItems = Tab.entries.map { t ->
+    MochiTabItem(t.label, selectedIcon = { Icon(painterResource(t.selectedIcon), contentDescription = null, tint = it) }) {
+        Icon(painterResource(t.icon), contentDescription = null, tint = it)
+    }
+}.toImmutableList()

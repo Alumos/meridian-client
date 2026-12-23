@@ -1,39 +1,29 @@
 package app.meridian.client.ui.home
 
-import androidx.compose.foundation.layout.widthIn
-import app.meridian.client.ui.common.LibraryCover
-import app.meridian.client.ui.common.TitleArt
-import app.meridian.client.api.formatClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import app.meridian.client.ui.common.Star
-import app.meridian.client.ui.common.rememberSeed
-import app.meridian.client.ui.common.tinted
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -44,28 +34,23 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -85,14 +70,38 @@ import app.meridian.client.SignedInScope
 import app.meridian.client.api.CinemaHome
 import app.meridian.client.api.ContinueWatching
 import app.meridian.client.api.ItemCard
-import app.meridian.client.api.LibraryShelf
 import app.meridian.client.api.NextUp
-import app.meridian.client.ui.LocalBottomBar
+import app.meridian.client.api.formatClock
+import app.meridian.client.ui.LocalSideBar
 import app.meridian.client.ui.LocalSignedIn
+import app.meridian.client.ui.common.Failure
+import app.meridian.client.ui.common.Icon
+import app.meridian.client.ui.common.LibraryCover
+import app.meridian.client.ui.common.LibraryCoverShape
+import app.meridian.client.ui.common.Loading
 import app.meridian.client.ui.common.PosterTile
+import app.meridian.client.ui.common.Star
+import app.meridian.client.ui.common.TileShape
+import app.meridian.client.ui.common.TitleArt
+import app.meridian.client.ui.common.fadeInto
+import app.meridian.client.ui.common.pagePadding
+import app.meridian.client.ui.common.rememberSeed
+import app.meridian.client.ui.common.tappable
+import app.meridian.client.ui.common.tinted
 import coil3.compose.AsyncImage
 import java.util.Locale
 import kotlinx.coroutines.delay
+import ui.feice.mochi.basic.MochiBarIconButton
+import ui.feice.mochi.basic.MochiProgressBar
+import ui.feice.mochi.basic.MochiRefreshIndicator
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.basic.mochiRefreshHold
+import ui.feice.mochi.basic.rememberMochiRefreshState
+import ui.feice.mochi.effect.glass.LocalMochiBackdrop
+import ui.feice.mochi.effect.glass.mochiBackdropSource
+import ui.feice.mochi.effect.glass.rememberMochiBackdrop
+import ui.feice.mochi.effect.overscroll.rememberMochiOverscrollEffect
+import ui.feice.mochi.theme.MochiTheme
 
 @Composable
 fun HomeScreen(
@@ -108,22 +117,10 @@ fun HomeScreen(
     // Coming back from the player or a detail page brings new progress.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshQuietly() }
     when (val state = vm.state) {
-        HomeState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { LoadingIndicator() }
-        is HomeState.Failed -> Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(state.message, style = MaterialTheme.typography.bodyLarge)
-            Button(onClick = { vm.load() }) { Text("重试") }
-        }
-        is HomeState.Ready -> PullToRefreshBox(
-            isRefreshing = vm.refreshing,
-            onRefresh = { vm.load(refresh = true) },
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            HomeContent(state.home, signedIn, onOpen, onPlay, onOpenLibrary, onOpenFavorites, onOpenContinue)
-        }
+        HomeState.Loading -> Loading()
+        is HomeState.Failed -> Failure(state.message, onRetry = { vm.load() })
+        is HomeState.Ready ->
+            HomeContent(state.home, signedIn, vm::refresh, onOpen, onPlay, onOpenLibrary, onOpenFavorites, onOpenContinue)
     }
 }
 
@@ -131,6 +128,7 @@ fun HomeScreen(
 private fun HomeContent(
     home: CinemaHome,
     signedIn: SignedInScope,
+    onRefresh: suspend () -> Unit,
     onOpen: (String) -> Unit,
     onPlay: (String, String, String?) -> Unit,
     onOpenLibrary: (String) -> Unit,
@@ -140,11 +138,14 @@ private fun HomeContent(
     val list = rememberLazyListState()
     val heroes = home.heroItems
     val pager = rememberPagerState { heroes.size }
-    val surface = MaterialTheme.colorScheme.surface
+    val surface = MochiTheme.colorScheme.surface
+    val overscroll = rememberMochiOverscrollEffect()
+    val pull = rememberMochiRefreshState(overscroll, list, onRefresh)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val portrait = maxWidth < 600.dp
         val seed = rememberSeed(heroes.getOrNull(pager.currentPage)?.let { heroImage(signedIn, it, portrait) })
-        val background by animateColorAsState(tinted(seed, surface), tween(700), label = "page")
+        // Read only while drawing: the page is painted anew as the colour turns, never composed anew.
+        val background = animateColorAsState(tinted(seed, surface), tween(700), label = "page")
         val heroInView by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
         val heroHeight = heroHeight(portrait, maxWidth, maxHeight)
         val density = LocalDensity.current
@@ -155,30 +156,41 @@ private fun HomeContent(
                     list.firstVisibleItemScrollOffset > with(density) { (heroHeight - 120.dp).toPx() }
             }
         }
-        val veil by animateFloatAsState(if (covered) 0.94f else 0f, label = "veil")
+        val veil = animateFloatAsState(if (covered) 0.94f else 0f, label = "veil")
+        val padding = pagePadding()
+        val backdrop = rememberMochiBackdrop(surface)
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize().background(background),
-            contentPadding = PaddingValues(
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + LocalBottomBar.current + 24.dp,
-            ),
+            modifier = Modifier
+                .fillMaxSize()
+                .mochiBackdropSource(backdrop)
+                .drawBehind { drawRect(background.value) }
+                .mochiRefreshHold(pull),
+            contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 24.dp),
             verticalArrangement = Arrangement.spacedBy(28.dp),
+            overscrollEffect = overscroll,
         ) {
             item(key = "hero") {
                 if (heroes.isEmpty()) {
-                    TopRow(onOpenFavorites)
+                    Spacer(Modifier.statusBarsPadding().height(TopRowHeight))
                 } else {
-                    Hero(heroes, pager, portrait, heroHeight, background, heroInView, signedIn, onOpen, onOpenFavorites)
+                    Hero(heroes, pager, portrait, heroHeight, background, heroInView, signedIn, onOpen)
                 }
             }
             shelves(home, signedIn, onOpen, onPlay, onOpenLibrary, onOpenFavorites, onOpenContinue)
         }
+        MochiRefreshIndicator(pull, Modifier.align(Alignment.TopCenter).statusBarsPadding())
         Box(
             Modifier
                 .fillMaxWidth()
                 .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(background.copy(alpha = veil)),
+                .drawBehind { drawRect(background.value, alpha = veil.value) },
         )
+        CompositionLocalProvider(LocalMochiBackdrop provides backdrop) {
+            MochiBarIconButton(onOpenFavorites, Modifier.align(Alignment.TopEnd).padding(padding).padding(horizontal = 16.dp)) {
+                Icon(painterResource(R.drawable.ic_favorite_filled), contentDescription = "收藏")
+            }
+        }
     }
 }
 
@@ -213,7 +225,9 @@ private fun LazyListScope.shelves(
     if (libraries.isNotEmpty()) {
         item(key = "libraries") {
             Shelf("媒体库") {
-                items(libraries, key = { it.libraryId }) { LibraryCover(it, Modifier.width(240.dp)) { onOpenLibrary(it.libraryId) } }
+                items(libraries, key = { it.libraryId }) {
+                    LibraryCover(it, Modifier.width(240.dp).tappable(LibraryCoverShape) { onOpenLibrary(it.libraryId) })
+                }
             }
         }
     }
@@ -258,11 +272,10 @@ private fun Hero(
     pager: PagerState,
     portrait: Boolean,
     height: Dp,
-    background: Color,
+    background: State<Color>,
     inView: Boolean,
     signedIn: SignedInScope,
     onOpen: (String) -> Unit,
-    onOpenFavorites: () -> Unit,
 ) {
     LaunchedEffect(pager.settledPage, inView, items.size) {
         if (!inView || items.size < 2) return@LaunchedEffect
@@ -277,39 +290,31 @@ private fun Hero(
                 contentDescription = null,
                 imageLoader = signedIn.images,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().clickable { onOpen(item.id) },
+                modifier = Modifier.fillMaxSize().tappable(RectangleShape) { onOpen(item.id) },
             )
         }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.35f),
-                    0.16f to Color.Transparent,
-                    0.45f to Color.Transparent,
-                    0.72f to background.copy(alpha = 0.88f),
-                    1f to background,
-                ),
-            ),
-        )
-        TopRow(onOpenFavorites)
+        Box(Modifier.fillMaxSize().fadeInto(background, clear = 0.45f, nearly = 0.72f))
         val current = items.getOrNull(pager.currentPage)
         if (current != null) {
             Column(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp).padding(bottom = 8.dp),
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = LocalSideBar.current)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 8.dp)
+                    .widthIn(max = 560.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TitleArt(
                     current.logoPath,
                     current.title,
-                    MaterialTheme.colorScheme.onSurface,
+                    MochiTheme.colorScheme.onSurface,
                     Modifier.widthIn(max = 280.dp).height(if (portrait) 84.dp else 64.dp),
                 ) {
                     Text(
                         current.title,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
+                        style = MochiTheme.textStyles.headlineMedium.copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -318,9 +323,8 @@ private fun Hero(
                 current.overview?.takeIf { it.isNotBlank() }?.let {
                     Text(
                         it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                        style = MochiTheme.textStyles.bodyMedium.copy(textAlign = TextAlign.Center),
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -341,7 +345,7 @@ private fun Facts(item: ItemCard) {
         item.contentRating?.takeIf { it.isNotBlank() },
     )
     if (rating == null && rest.isEmpty()) return
-    Text(
+    BasicText(
         buildAnnotatedString {
             if (rating != null) {
                 withStyle(SpanStyle(color = Star)) { append("★ ") }
@@ -350,7 +354,7 @@ private fun Facts(item: ItemCard) {
             }
             append(rest.joinToString("   "))
         },
-        style = MaterialTheme.typography.bodyMedium,
+        style = MochiTheme.textStyles.bodyMedium.copy(color = MochiTheme.colorScheme.onSurface),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -366,40 +370,9 @@ private fun Dots(count: Int, current: Int) {
                 Modifier
                     .size(width = w, height = 6.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (on) 0.9f else 0.3f)),
+                    .background(MochiTheme.colorScheme.onSurface.copy(alpha = if (on) 0.9f else 0.3f)),
             )
         }
-    }
-}
-
-@Composable
-private fun TopRow(onOpenFavorites: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Brand(Modifier)
-        Surface(
-            onClick = onOpenFavorites,
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.35f),
-            contentColor = Color.White,
-            modifier = Modifier.size(44.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_favorite_filled), contentDescription = "收藏") }
-        }
-    }
-}
-
-@Composable
-private fun Brand(modifier: Modifier) {
-    Surface(modifier = modifier, shape = CircleShape, color = Color.Black.copy(alpha = 0.35f), contentColor = Color.White) {
-        Text(
-            "Meridian",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
     }
 }
 
@@ -413,16 +386,16 @@ private fun Shelf(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
+                .padding(start = LocalSideBar.current)
                 .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .then(if (onMore != null) Modifier.clickable(onClick = onMore) else Modifier)
+                .then(if (onMore != null) Modifier.tappable(RoundedCornerShape(12.dp), onClick = onMore) else Modifier)
                 .padding(horizontal = 8.dp, vertical = 2.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(title, style = MochiTheme.textStyles.titleLarge)
             if (onMore != null) Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null)
         }
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(start = LocalSideBar.current + 20.dp, end = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
@@ -430,11 +403,11 @@ private fun Shelf(
 }
 
 private const val HERO_TURN_MS = 6_000L
+
+/** What the button floating at the top needs when there is no artwork under it. */
+private val TopRowHeight = 44.dp
 private val LandscapeWidth = 260.dp
 private val PosterWidth = 128.dp
-
-/** Tap ripple shape: rounded like the artwork on top, nearly square under the text so no glyph is cut. */
-private val CardShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
 
 @Composable
 internal fun ContinueCard(
@@ -445,7 +418,7 @@ internal fun ContinueCard(
 ) {
     val subtitle = episodeLabel(item.seasonNumber, item.episodeNumber, item.episodeTitle)
     Column(
-        modifier.clip(CardShape).clickable { onPlay(item.mediaFileId, item.title, subtitle) },
+        modifier.tappable(TileShape) { onPlay(item.mediaFileId, item.title, subtitle) },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box {
@@ -458,7 +431,7 @@ internal fun ContinueCard(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.large)
+                    .clip(MochiTheme.shapes.large)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
                     .padding(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 10.dp),
                 horizontalAlignment = Alignment.End,
@@ -467,11 +440,11 @@ internal fun ContinueCard(
                 if (item.durationMs > 0) {
                     Text(
                         "${formatClock(item.positionMs.toInt()).ifEmpty { "0:00" }} / ${formatClock(item.durationMs.toInt())}",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MochiTheme.textStyles.labelMedium,
                         color = Color.White,
                     )
                 }
-                LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.fillMaxWidth())
+                MochiProgressBar(item.progress, Modifier.fillMaxWidth())
             }
         }
         CardText(item.title, subtitle)
@@ -482,7 +455,7 @@ internal fun ContinueCard(
 private fun NextUpCard(item: NextUp, signedIn: SignedInScope, onPlay: (String, String, String?) -> Unit) {
     val subtitle = episodeLabel(item.seasonNumber, item.episodeNumber, item.episodeTitle)
     Column(
-        Modifier.width(LandscapeWidth).clip(CardShape).clickable { onPlay(item.mediaFileId, item.seriesTitle, subtitle) },
+        Modifier.width(LandscapeWidth).tappable(TileShape) { onPlay(item.mediaFileId, item.seriesTitle, subtitle) },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Artwork(
@@ -504,20 +477,20 @@ internal fun Artwork(url: String?, ratio: Float, modifier: Modifier) {
         contentScale = ContentScale.Crop,
         modifier = modifier
             .aspectRatio(ratio)
-            .clip(MaterialTheme.shapes.large)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .clip(MochiTheme.shapes.large)
+            .background(MochiTheme.colorScheme.surfaceContainerHigh),
     )
 }
 
 @Composable
 private fun CardText(title: String, subtitle: String?) {
     Column {
-        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = MochiTheme.textStyles.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrBlank()) {
             Text(
                 subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MochiTheme.textStyles.bodySmall,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

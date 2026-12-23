@@ -1,7 +1,6 @@
 package app.meridian.client.ui.discover
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,29 +12,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,15 +39,30 @@ import app.meridian.client.SignedInScope
 import app.meridian.client.api.DiscoverItem
 import app.meridian.client.api.isShareLink
 import app.meridian.client.api.tmdbImageUrl
-import app.meridian.client.ui.LocalBottomBar
 import app.meridian.client.ui.LocalSignedIn
 import app.meridian.client.ui.common.Badge
+import app.meridian.client.ui.common.Icon
+import app.meridian.client.ui.common.Notice
+import app.meridian.client.ui.common.Page
 import app.meridian.client.ui.common.PagedGrid
-import app.meridian.client.ui.common.SearchField
+import app.meridian.client.ui.common.Segments
+import app.meridian.client.ui.common.Sheet
 import app.meridian.client.ui.common.TileShape
+import app.meridian.client.ui.common.tappable
 import coil3.compose.AsyncImage
 import java.time.Year
 import java.util.Locale
+import kotlinx.collections.immutable.toImmutableList
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiDropdown
+import ui.feice.mochi.basic.MochiItem
+import ui.feice.mochi.basic.MochiSearchBar
+import ui.feice.mochi.basic.MochiSheetContent
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.navigation.MochiScrollEdgeDefaults
+import ui.feice.mochi.theme.MochiTheme
 
 /** Titles beyond the library: charts and search, then what is tracked, airing and asked for. */
 @Composable
@@ -77,34 +75,44 @@ fun DiscoverScreen(
 ) {
     val vm = viewModel(key = signedIn.session.token) { DiscoverViewModel(signedIn.client, onSessionExpired) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshSection() }
-    val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(vm.notice) {
-        vm.notice?.let {
-            vm.notice = null
-            snackbar.showSnackbar(it)
-        }
-    }
-    Scaffold(
-        topBar = {
-            SecondaryTabRow(
-                selectedTabIndex = vm.section.ordinal,
-                containerColor = Color.Transparent,
-                modifier = Modifier.statusBarsPadding(),
+    // One per section, so each keeps its place.
+    val grids = Section.entries.associateWith { rememberLazyGridState() }
+    val grid = grids.getValue(vm.section)
+    val charts = vm.section == Section.Charts
+    Page(
+        title = "发现",
+        scrolled = MochiScrollEdgeDefaults.progress(grid),
+        pinnedHeight = if (charts) 112.dp else 52.dp,
+        pinned = {
+            Column(
+                Modifier.padding(horizontal = 16.dp).widthIn(max = 640.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Section.entries.forEach {
-                    Tab(selected = it == vm.section, onClick = { vm.show(it) }, text = { Text(it.label) })
+                Segments(
+                    items = Sections,
+                    selected = vm.section.ordinal,
+                    onSelect = { vm.show(Section.entries[it]) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (charts) {
+                    MochiSearchBar(
+                        query = vm.query,
+                        onQueryChange = { vm.query = it },
+                        placeholder = if (vm.isAdmin) "搜片，或粘贴分享链接" else "搜片",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = LocalBottomBar.current)) },
     ) { padding ->
         when (vm.section) {
-            Section.Charts -> Charts(vm, padding, onOpenShare)
-            Section.Subscriptions -> SubscriptionsPane(vm, padding, onFindReleases)
-            Section.Calendar -> CalendarPane(vm, padding)
-            Section.Requests -> RequestsPane(vm, padding)
+            Section.Charts -> Charts(vm, padding, grid, onOpenShare)
+            Section.Subscriptions -> SubscriptionsPane(vm, padding, grid, onFindReleases)
+            Section.Calendar -> CalendarPane(vm, padding, grid)
+            Section.Requests -> RequestsPane(vm, padding, grid)
         }
     }
+    Notice(vm.notice) { vm.notice = null }
     vm.selected?.let { item ->
         ItemSheet(
             item = item,
@@ -122,40 +130,41 @@ fun DiscoverScreen(
     }
 }
 
+private val Sections = Section.entries.map { it.label }.toImmutableList()
+
 @Composable
-private fun Charts(vm: DiscoverViewModel, padding: PaddingValues, onOpenShare: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-        SearchField(
-            value = vm.query,
-            onValueChange = { vm.query = it },
-            placeholder = if (vm.isAdmin) "搜片，或粘贴分享链接" else "搜片",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        )
-        if (vm.isAdmin && isShareLink(vm.query)) {
-            Button(onClick = { onOpenShare(vm.query.trim()) }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("打开分享") }
-            return@Column
+private fun Charts(vm: DiscoverViewModel, padding: PaddingValues, grid: LazyGridState, onOpenShare: (String) -> Unit) {
+    if (vm.isAdmin && isShareLink(vm.query)) {
+        Box(Modifier.fillMaxSize().padding(padding).padding(top = 16.dp), Alignment.TopCenter) {
+            MochiButton(onClick = { onOpenShare(vm.query.trim()) }) { Text("打开分享") }
         }
-        if (vm.query.isBlank()) {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(vm.charts, key = { it.id }) {
-                    FilterChip(selected = it.id == vm.chart, onClick = { vm.chooseChart(it.id) }, label = { Text(it.label) })
-                }
-            }
-            if (vm.chart == FILTERED) Filters(vm)
-        }
-        PagedGrid(
-            vm.items,
-            key = { it.key },
-            contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
-            empty = vm.chartMessage ?: "没有找到作品",
-        ) { DiscoverTile(it) { vm.selected = it } }
+        return
     }
+    PagedGrid(
+        vm.items,
+        key = { it.key },
+        contentPadding = padding,
+        state = grid,
+        empty = vm.chartMessage ?: "没有找到作品",
+        header = {
+            if (vm.query.isBlank()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "charts") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(vm.charts, key = { it.id }) {
+                            MochiChip(it.label, selected = it.id == vm.chart, onClick = { vm.chooseChart(it.id) })
+                        }
+                    }
+                }
+                if (vm.chart == FILTERED) item(span = { GridItemSpan(maxLineSpan) }, key = "filters") { Filters(vm) }
+            }
+        },
+    ) { DiscoverTile(it) { vm.selected = it } }
 }
 
 @Composable
 private fun Filters(vm: DiscoverViewModel) {
     val kind = vm.filters["kind"]
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item { FilterMenu(Kinds, kind, null) { vm.filter("kind", it) } }
         item {
             val genres = if (kind == "movie") MovieGenres else SeriesGenres.filter { kind != "anime" || it.first != "16" }
@@ -167,26 +176,22 @@ private fun Filters(vm: DiscoverViewModel) {
     }
 }
 
-/** A chip opening a menu; [any] names the filter while it is off, `null` when it cannot be off. */
+/** A button opening a menu; [any] names the filter while it is off, `null` when it cannot be off. */
 @Composable
 private fun FilterMenu(options: List<Pair<String, String>>, value: String?, any: String?, onPick: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        FilterChip(
-            selected = any != null && value != null,
-            onClick = { open = true },
-            label = { Text(options.firstOrNull { it.first == value }?.second ?: any.orEmpty()) },
-            trailingIcon = { Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = null) },
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            val all = if (any == null) options else listOf<Pair<String?, String>>(null to "不限") + options
-            all.forEach { (id, label) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = {
-                    open = false
-                    onPick(id)
-                })
-            }
-        }
+    val all = if (any == null) options else listOf<Pair<String?, String>>(null to "不限") + options
+    MochiDropdown(
+        expanded = open,
+        onExpandedChange = { open = it },
+        items = remember(options, any) { all.map { MochiItem(it.second) }.toImmutableList() },
+        onItemClick = { onPick(all[it].first) },
+        selectedIndex = all.indexOfFirst { it.first == value },
+        buttonMinHeight = 40.dp,
+        buttonPadding = PaddingValues(start = 16.dp, end = 10.dp),
+    ) {
+        Text(options.firstOrNull { it.first == value }?.second ?: any.orEmpty(), style = MochiTheme.textStyles.labelLarge)
+        Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = null)
     }
 }
 
@@ -217,8 +222,8 @@ internal fun OutsidePoster(url: String?, modifier: Modifier) {
         contentScale = ContentScale.Crop,
         modifier = modifier
             .aspectRatio(2f / 3f)
-            .clip(MaterialTheme.shapes.large)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .clip(MochiTheme.shapes.large)
+            .background(MochiTheme.colorScheme.surfaceContainerHigh),
     )
 }
 
@@ -226,7 +231,7 @@ internal val DiscoverItem.poster: String? get() = posterUrl ?: tmdbImageUrl(post
 
 @Composable
 private fun DiscoverTile(item: DiscoverItem, onClick: () -> Unit) {
-    Column(Modifier.clip(TileShape).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.tappable(TileShape, onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
             OutsidePoster(item.poster, Modifier.fillMaxWidth())
             val state = when {
@@ -241,11 +246,11 @@ private fun DiscoverTile(item: DiscoverItem, onClick: () -> Unit) {
             }
         }
         Column {
-            Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.title, style = MochiTheme.textStyles.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 item.releaseYear?.toString().orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MochiTheme.textStyles.bodySmall,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -253,7 +258,7 @@ private fun DiscoverTile(item: DiscoverItem, onClick: () -> Unit) {
 
 internal fun kindLabel(kind: String) = Kinds.firstOrNull { it.first == kind }?.second ?: kind
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ItemSheet(
     item: DiscoverItem,
@@ -262,18 +267,14 @@ private fun ItemSheet(
     onOpen: (String) -> Unit,
     onFindReleases: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+    Sheet(item.title, onDismiss) {
+        MochiSheetContent {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 OutsidePoster(item.poster, Modifier.width(112.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(item.title, style = MaterialTheme.typography.titleLarge)
-                    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                    val muted = MochiTheme.colorScheme.onSurfaceVariant
                     item.originalTitle?.takeIf { it != item.title }?.let {
-                        Text(it, style = MaterialTheme.typography.bodyMedium, color = muted)
+                        Text(it, style = MochiTheme.textStyles.bodyMedium, color = muted)
                     }
                     Text(
                         listOfNotNull(
@@ -281,33 +282,33 @@ private fun ItemSheet(
                             item.releaseYear?.toString(),
                             kindLabel(item.mediaKind),
                         ).joinToString("   "),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MochiTheme.textStyles.bodyMedium,
                         color = muted,
                     )
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                item.mediaItemId?.let { id -> Button(onClick = { onOpen(id) }) { Text("打开") } }
+                item.mediaItemId?.let { id -> MochiButton(onClick = { onOpen(id) }) { Text("打开") } }
                 // Titles only Bangumi or a plugin knows have no TMDB id to track them by.
                 val known = item.tmdbId > 0
                 if (vm.isAdmin) {
                     if (item.mediaItemId == null) {
-                        Button(onClick = onFindReleases) { Text("找资源") }
+                        MochiButton(onClick = onFindReleases) { Text("找资源") }
                     } else {
-                        FilledTonalButton(onClick = onFindReleases) { Text("找资源") }
+                        MochiButton(onClick = onFindReleases, style = MochiButtonStyle.Tonal) { Text("找资源") }
                     }
                     if (known) {
-                        FilledTonalButton(onClick = { vm.subscribe(item) }, enabled = !item.subscribed && !vm.busy) {
+                        MochiButton(onClick = { vm.subscribe(item) }, enabled = !item.subscribed && !vm.busy, style = MochiButtonStyle.Tonal) {
                             Text(if (item.subscribed) "已订阅" else "订阅")
                         }
                     }
                 } else if (known && !item.inLibrary) {
-                    Button(onClick = { vm.request(item) }, enabled = !item.requested && !item.subscribed && !vm.busy) {
+                    MochiButton(onClick = { vm.request(item) }, enabled = !item.requested && !item.subscribed && !vm.busy) {
                         Text(if (item.requested || item.subscribed) "已求片" else "求片")
                     }
                 }
             }
-            item.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            item.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = MochiTheme.textStyles.bodyMedium) }
         }
     }
 }

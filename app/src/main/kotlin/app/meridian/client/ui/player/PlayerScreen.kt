@@ -1,5 +1,11 @@
 package app.meridian.client.ui.player
 
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import android.media.AudioManager
 import android.view.accessibility.CaptioningManager
 import androidx.activity.compose.BackHandler
@@ -17,12 +23,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -31,50 +36,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -85,27 +72,34 @@ import androidx.media3.common.C
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
-import androidx.media3.ui.compose.material3.buttons.PlayPauseButton
-import androidx.media3.ui.compose.material3.buttons.SeekBackButton
-import androidx.media3.ui.compose.material3.buttons.SeekForwardButton
-import androidx.media3.ui.compose.material3.indicator.DurationText
-import androidx.media3.ui.compose.material3.indicator.RemainingDurationText
-import androidx.media3.ui.compose.material3.indicator.PositionText
-import androidx.media3.ui.compose.material3.indicator.ProgressSlider
 import app.meridian.client.R
 import app.meridian.client.api.Tier
+import app.meridian.client.ui.common.Notice
+import app.meridian.client.ui.common.Spinner
 import kotlin.math.roundToInt
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiDialog
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.theme.LocalContentColor
+import ui.feice.mochi.theme.MochiTheme
 
-private enum class Sheet { Quality, Tracks, Speed, Picture, Danmaku }
+internal enum class Panel { Quality, Tracks, Speed, Picture, Danmaku }
 
 /** [inPip] shows the picture alone, for the small window. */
 @Composable
 fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
     var controls by remember { mutableStateOf(true) }
-    var sheet by remember { mutableStateOf<Sheet?>(null) }
-    val snackbar = remember { SnackbarHostState() }
+    var panel by remember { mutableStateOf<Panel?>(null) }
+    var scrubbing by remember { mutableStateOf(false) }
+    // Every key pressed keeps the controls up a while longer.
+    var keysPressed by remember { mutableIntStateOf(0) }
     var screen by remember { mutableStateOf(IntSize.Zero) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
@@ -149,8 +143,8 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
         if (leftPlaying && vm.options.playOnReturn) vm.player.play()
         leftPlaying = false
     }
-    LaunchedEffect(controls, vm.playing, sheet) {
-        if (controls && vm.playing && sheet == null && vm.options.hideSeconds > 0) {
+    LaunchedEffect(controls, vm.playing, panel, scrubbing, keysPressed) {
+        if (controls && vm.playing && panel == null && !scrubbing && vm.options.hideSeconds > 0) {
             delay(vm.options.hideSeconds * 1_000L)
             controls = false
         }
@@ -162,93 +156,100 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
         if (busy) delay(400)
         waiting = busy
     }
-    LaunchedEffect(vm.notice) {
-        vm.notice?.let {
-            snackbar.showSnackbar(it)
-            vm.notice = null
-        }
-    }
 
-    // Video is watched in the dark whatever the system theme; Media3's controls take the content color.
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                    .onSizeChanged { screen = it }
-                    // For keys and accessibility; touches are taken by the detector inside it.
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                        controls = !controls
-                    }
-                    .pointerInput(inPip) { if (!inPip) detectPlayerGestures(gestures) },
-            ) {
-                // Sized and placed by hand rather than scaled: the picture is a SurfaceView, which
-                // ignores Compose's layer transforms.
-                ContentFrame(
-                    player = vm.player,
-                    modifier = Modifier.placeAt(picture),
-                    contentScale = if (vm.aspect == null) ContentScale.Fit else ContentScale.FillBounds,
-                )
-                val onScreen = picture?.visibleOn(screen.width.toFloat(), screen.height.toFloat())
-                if (!inPip) DanmakuLayer(vm, Modifier.placeAt(onScreen))
-                Subtitles(vm, onScreen?.let { it.width / it.height } ?: (16f / 9f), Modifier.placeAt(onScreen))
-
-                if (waiting) LoadingIndicator(Modifier.align(Alignment.Center).size(72.dp))
-
-                if (!inPip) {
-                    AnimatedVisibility(controls && vm.failure == null, enter = fadeIn(), exit = fadeOut()) {
-                        Controls(vm, onBack, onSheet = { sheet = it })
-                    }
-                    SkipButton(vm, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = 120.dp))
+    val showControls = controls && panel == null && !inPip && vm.failure == null
+    val pictureOnly = !controls && panel == null && !inPip && vm.failure == null
+    val skippable = vm.introEnd != null || vm.inCredits
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .onSizeChanged { screen = it }
+                .onPreviewKeyEvent {
+                    keysPressed++
+                    val wakes = pictureOnly && it.key in Arrows
+                    if (wakes && it.type == KeyEventType.KeyDown) controls = true
+                    wakes
                 }
-
-                if (!inPip) {
-                    hint?.let { GestureHintPill(it, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)) }
+                .takesFocus(pictureOnly && !skippable)
+                // For keys and accessibility; touches are taken by the detector inside it.
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    controls = !controls
                 }
+                .pointerInput(inPip, panel == null) { if (!inPip && panel == null) detectPlayerGestures(gestures) },
+        ) {
+            // Sized and placed by hand rather than scaled: the picture is a SurfaceView, which
+            // ignores Compose's layer transforms.
+            ContentFrame(
+                player = vm.player,
+                modifier = Modifier.placeAt(picture),
+                contentScale = if (vm.aspect == null) ContentScale.Fit else ContentScale.FillBounds,
+            )
+            val onScreen = picture?.visibleOn(screen.width.toFloat(), screen.height.toFloat())
+            if (!inPip) DanmakuLayer(vm, Modifier.placeAt(onScreen))
+            Subtitles(vm, onScreen?.let { it.width / it.height } ?: (16f / 9f), Modifier.placeAt(onScreen))
 
-                vm.failure?.let { message ->
-                    Column(
-                        Modifier.align(Alignment.Center).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(message, color = Color.White, style = MaterialTheme.typography.bodyLarge)
-                        if (!inPip) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                TextButton(onClick = onBack) { Text("返回") }
-                                Button(onClick = vm::retry) { Text("重试") }
-                            }
+            // The controls have a button in the middle; the spinner takes its place only without them.
+            if (waiting && !showControls) Spinner(Modifier.align(Alignment.Center))
+
+            if (!inPip) {
+                AnimatedVisibility(showControls, enter = fadeIn(), exit = fadeOut()) {
+                    PlayerControls(vm, showControls, onBack, onPanel = { panel = it }, onScrub = { scrubbing = it })
+                }
+                SkipButton(vm, takesFocus = pictureOnly, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 20.dp, bottom = 124.dp))
+                hint?.let { GestureHintPill(it, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)) }
+            }
+
+            vm.failure?.let { message ->
+                Column(
+                    Modifier.align(Alignment.Center).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(message, style = MochiTheme.textStyles.bodyLarge)
+                    if (!inPip) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MochiButton(onClick = onBack, colors = overPicture()) { Text("返回") }
+                            MochiButton(onClick = vm::retry, modifier = Modifier.takesFocus()) { Text("重试") }
                         }
                     }
                 }
-
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
-
-                SidePanel(
-                    sheet.takeUnless { inPip },
-                    vm,
-                    onFit = { mode ->
-                        vm.chooseFit(mode)
-                        zoom = 1f
-                        panX = 0f
-                        panY = 0f
-                    },
-                    onDismiss = { sheet = null },
-                )
             }
-        }
 
-        vm.confirming?.let { tier ->
-            AlertDialog(
-                onDismissRequest = vm::dismissConfirm,
-                title = { Text("不在家里的网络") },
-                text = { Text("转成 ${tier.label} 会占用家里的上行带宽，继续吗？") },
-                confirmButton = { TextButton(onClick = { vm.confirm(tier) }) { Text("继续") } },
-                dismissButton = { TextButton(onClick = vm::dismissConfirm) { Text("取消") } },
+            SidePanel(
+                panel.takeUnless { inPip },
+                vm,
+                onFit = { mode ->
+                    vm.chooseFit(mode)
+                    zoom = 1f
+                    panX = 0f
+                    panY = 0f
+                },
+                onDismiss = { panel = null },
             )
         }
     }
+    Notice(vm.notice) { vm.notice = null }
+    ConfirmUpload(vm)
+}
+
+/** Converting away from home goes through the home's upload line, so it is asked first. */
+@Composable
+private fun ConfirmUpload(vm: PlayerViewModel) {
+    // Keeps the words while the dialog closes.
+    var asked by remember { mutableStateOf<Tier?>(null) }
+    vm.confirming?.let { asked = it }
+    MochiDialog(
+        visible = vm.confirming != null,
+        onDismissRequest = vm::dismissConfirm,
+        title = "不在家里的网络",
+        message = "转成 ${asked?.label.orEmpty()} 会占用家里的上行带宽，继续吗？",
+        actions = persistentListOf(
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel, onClick = vm::dismissConfirm),
+            MochiDialogAction("继续", MochiDialogActionRole.Primary) { vm.confirming?.let(vm::confirm) },
+        ),
+    )
 }
 
 /** Turns gestures into playback, volume and brightness changes; the settings are read when the player opens. */
@@ -361,96 +362,6 @@ private fun rememberGestures(
     }
 }
 
-@Composable
-private fun Controls(vm: PlayerViewModel, onBack: () -> Unit, onSheet: (Sheet) -> Unit) {
-    val player = vm.player
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.7f),
-                    0.25f to Color.Transparent,
-                    0.6f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.8f),
-                ),
-            )
-            .safeDrawingPadding(),
-    ) {
-        Row(
-            Modifier.align(Alignment.TopStart).fillMaxWidth().padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回", tint = Color.White)
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text(vm.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                vm.subtitle?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (vm.tiers.isNotEmpty()) {
-                TextButton(onClick = { onSheet(Sheet.Quality) }, enabled = !vm.switching) {
-                    Text(qualityLabel(vm.quality), color = Color.White)
-                }
-            }
-        }
-
-        Row(
-            Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(32.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SeekBackButton(player)
-            PlayPauseButton(player, Modifier.size(72.dp))
-            SeekForwardButton(player)
-        }
-
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PositionText(player)
-                Spacer(Modifier.width(12.dp))
-                ProgressSlider(player, Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                if (vm.options.showRemaining) RemainingDurationText(player) else DurationText(player)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onSheet(Sheet.Speed) }) {
-                    Icon(painterResource(R.drawable.ic_speed), contentDescription = "倍速", tint = Color.White)
-                    Spacer(Modifier.width(8.dp))
-                    Text(speedLabel(vm.speed), color = Color.White)
-                }
-                if (vm.audioChoices.size > 1 || vm.textChoices.isNotEmpty()) {
-                    IconButton(onClick = { onSheet(Sheet.Tracks) }) {
-                        Icon(painterResource(R.drawable.ic_subtitles), contentDescription = "音轨和字幕", tint = Color.White)
-                    }
-                }
-                IconButton(onClick = { onSheet(Sheet.Picture) }) {
-                    Icon(painterResource(R.drawable.ic_aspect_ratio), contentDescription = "画面", tint = Color.White)
-                }
-                if (vm.danmakuStatus != "disabled") {
-                    IconButton(onClick = { onSheet(Sheet.Danmaku) }) {
-                        Icon(
-                            painterResource(R.drawable.ic_danmaku),
-                            contentDescription = "弹幕",
-                            tint = if (vm.danmakuSettings.visible) Color.White else Color.White.copy(alpha = 0.5f),
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                if (vm.next != null) {
-                    TextButton(onClick = { vm.playNext() }, enabled = !vm.switching) {
-                        Icon(painterResource(R.drawable.ic_skip_next), contentDescription = null, tint = Color.White)
-                        Spacer(Modifier.width(8.dp))
-                        Text("下一集", color = Color.White)
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
  * Media3's Compose frame draws the picture only. Subtitles go on top through the View renderer,
  * which keeps ASS placement and follows the system caption settings, over the part of the
@@ -505,14 +416,18 @@ private val OutlinedCaptions = CaptionStyleCompat(
 
 /** Stays on screen with the controls hidden, as long as the intro or the credits play. */
 @Composable
-private fun SkipButton(vm: PlayerViewModel, modifier: Modifier) {
+private fun SkipButton(vm: PlayerViewModel, takesFocus: Boolean, modifier: Modifier) {
     val label = when {
         vm.introEnd != null -> "跳过片头"
         vm.inCredits -> "下一集"
         else -> null
     }
     AnimatedVisibility(label != null, modifier, enter = fadeIn(), exit = fadeOut()) {
-        FilledTonalButton(onClick = { if (vm.introEnd != null) vm.skipIntro() else vm.playNext(finished = true) }) {
+        MochiButton(
+            onClick = { if (vm.introEnd != null) vm.skipIntro() else vm.playNext(finished = true) },
+            modifier = Modifier.takesFocus(takesFocus && label != null),
+            colors = overPicture().copy(container = Color.Black.copy(alpha = 0.6f)),
+        ) {
             Text(label.orEmpty())
         }
     }
@@ -523,13 +438,13 @@ private fun SkipButton(vm: PlayerViewModel, modifier: Modifier) {
  * own window, which brings the status bar back and starts half open on a landscape phone.
  */
 @Composable
-private fun BoxScope.SidePanel(sheet: Sheet?, vm: PlayerViewModel, onFit: (FitMode) -> Unit, onDismiss: () -> Unit) {
+private fun BoxScope.SidePanel(panel: Panel?, vm: PlayerViewModel, onFit: (FitMode) -> Unit, onDismiss: () -> Unit) {
     // Keeps the content while the panel slides away.
-    var shown by remember { mutableStateOf(sheet) }
-    if (sheet != null) shown = sheet
-    BackHandler(enabled = sheet != null, onBack = onDismiss)
+    var shown by remember { mutableStateOf(panel) }
+    if (panel != null) shown = panel
+    BackHandler(enabled = panel != null, onBack = onDismiss)
 
-    AnimatedVisibility(sheet != null, Modifier.matchParentSize(), enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(panel != null, Modifier.matchParentSize(), enter = fadeIn(), exit = fadeOut()) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -538,45 +453,35 @@ private fun BoxScope.SidePanel(sheet: Sheet?, vm: PlayerViewModel, onFit: (FitMo
         )
     }
     AnimatedVisibility(
-        sheet != null,
+        panel != null,
         Modifier.align(Alignment.CenterEnd),
         enter = slideInHorizontally { it },
         exit = slideOutHorizontally { it },
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
-            modifier = Modifier.fillMaxHeight().width(PANEL_WIDTH),
+        Column(
+            Modifier
+                // Leaves the picture in sight, and a place to tap, on an upright phone.
+                .padding(start = 48.dp)
+                .width(PANEL_WIDTH)
+                .takesFocus(panel != null)
+                // Arrow keys stay in the panel until it closes.
+                .focusProperties { onExit = { if (panel != null) cancelFocusChange() } }
+                .focusGroup()
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
+                .background(MochiTheme.colorScheme.background.copy(alpha = 0.88f))
+                .verticalScroll(rememberScrollState())
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Column(
-                Modifier
-                    .verticalScroll(rememberScrollState())
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
-                    .padding(vertical = 16.dp),
-            ) {
-                when (shown) {
-                    Sheet.Quality -> QualityChoices(vm, onDismiss)
-                    Sheet.Tracks -> TrackChoices(vm)
-                    Sheet.Speed -> SpeedChoices(vm, onDismiss)
-                    Sheet.Picture -> FitMode.entries.forEach { mode ->
-                        Choice(mode.label, selected = mode == vm.fitMode) {
-                            onDismiss()
-                            onFit(mode)
-                        }
-                    }.also {
-                        if (vm.quality == Quality.Original && Kernel.has(Kernel.Mpv)) {
-                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                            Kernel.entries.forEach { kernel ->
-                                Choice(kernel.label, selected = kernel == vm.kernel) {
-                                    onDismiss()
-                                    vm.chooseKernel(kernel)
-                                }
-                            }
-                        }
-                    }
-                    Sheet.Danmaku -> DanmakuChoices(vm)
-                    null -> Unit
-                }
+            when (shown) {
+                Panel.Quality -> QualityChoices(vm, onDismiss)
+                Panel.Tracks -> TrackChoices(vm)
+                Panel.Speed -> SpeedChoices(vm, onDismiss)
+                Panel.Picture -> PictureChoices(vm, onFit, onDismiss)
+                Panel.Danmaku -> Card { DanmakuControls(vm.danmakuSettings, vm::setDanmaku, note = danmakuNote(vm.danmakuStatus)) }
+                null -> Unit
             }
         }
     }
@@ -587,10 +492,12 @@ private fun QualityChoices(vm: PlayerViewModel, onDone: () -> Unit) {
     val options: List<Pair<Quality, String>> =
         listOf<Pair<Quality, String>>(Quality.Original to "原始") +
             vm.tiers.map { Quality.Converted(it) to tierText(it) }
-    options.forEach { (option, label) ->
-        Choice(label, selected = option == vm.quality) {
-            onDone()
-            vm.choose(option)
+    MochiListSection {
+        options.forEach { (option, label) ->
+            Choice(label, selected = option == vm.quality) {
+                onDone()
+                vm.choose(option)
+            }
         }
     }
 }
@@ -599,38 +506,73 @@ private fun QualityChoices(vm: PlayerViewModel, onDone: () -> Unit) {
 @Composable
 private fun TrackChoices(vm: PlayerViewModel) {
     if (vm.audioChoices.size > 1) {
-        Heading("音轨")
-        vm.audioChoices.forEach { choice ->
-            Choice(choice.label, selected = choice.ordinal == vm.audioSelected) { vm.chooseAudio(choice.ordinal) }
+        MochiListSection(header = "音轨") {
+            vm.audioChoices.forEach { choice ->
+                Choice(choice.label, selected = choice.ordinal == vm.audioSelected) { vm.chooseAudio(choice.ordinal) }
+            }
         }
     }
-    Heading("字幕")
-    if (vm.textSelected != null) SwitchRow("AI 翻译", vm.translating, vm::translate)
-    Choice("关闭", selected = vm.textSelected == null) { vm.chooseText(null) }
-    vm.textChoices.forEach { choice ->
-        Choice(choice.label, selected = choice.key == vm.textSelected) {
-            if (choice.key == vm.secondarySelected) vm.chooseSecondary(null)
-            vm.chooseText(choice.key)
+    MochiListSection(header = "字幕") {
+        if (vm.textSelected != null) Toggle("AI 翻译", vm.translating, vm::translate)
+        Choice("关闭", selected = vm.textSelected == null) { vm.chooseText(null) }
+        vm.textChoices.forEach { choice ->
+            Choice(choice.label, selected = choice.key == vm.textSelected) {
+                if (choice.key == vm.secondarySelected) vm.chooseSecondary(null)
+                vm.chooseText(choice.key)
+            }
         }
     }
     val others = vm.textChoices.filter { it.key != vm.textSelected }
     if (others.isNotEmpty()) {
-        Heading("副字幕")
-        Choice("关闭", selected = vm.secondarySelected == null) { vm.chooseSecondary(null) }
-        others.forEach { choice ->
-            Choice(choice.label, selected = choice.key == vm.secondarySelected) { vm.chooseSecondary(choice.key) }
+        MochiListSection(header = "副字幕") {
+            Choice("关闭", selected = vm.secondarySelected == null) { vm.chooseSecondary(null) }
+            others.forEach { choice ->
+                Choice(choice.label, selected = choice.key == vm.secondarySelected) { vm.chooseSecondary(choice.key) }
+            }
         }
     }
     if (vm.textSelected != null || vm.secondarySelected != null) {
-        Heading("字幕样式")
-        SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles)
+        Card("字幕样式") { SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles) }
     }
 }
 
 @Composable
-private fun DanmakuChoices(vm: PlayerViewModel) {
-    DanmakuControls(vm.danmakuSettings, vm::setDanmaku, note = danmakuNote(vm.danmakuStatus))
+private fun PictureChoices(vm: PlayerViewModel, onFit: (FitMode) -> Unit, onDone: () -> Unit) {
+    MochiListSection {
+        FitMode.entries.forEach { mode ->
+            Choice(mode.label, selected = mode == vm.fitMode) {
+                onDone()
+                onFit(mode)
+            }
+        }
+    }
+    if (vm.quality == Quality.Original && Kernel.has(Kernel.Mpv)) {
+        MochiListSection {
+            Kernel.entries.forEach { kernel ->
+                Choice(kernel.label, selected = kernel == vm.kernel) {
+                    onDone()
+                    vm.chooseKernel(kernel)
+                }
+            }
+        }
+    }
 }
+
+@Composable
+private fun SpeedChoices(vm: PlayerViewModel, onDone: () -> Unit) {
+    MochiListSection {
+        PlayerViewModel.SPEEDS.forEach { value ->
+            Choice(speedLabel(value), selected = value == vm.speed) {
+                onDone()
+                vm.chooseSpeed(value)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) =
+    MochiListRow(label, onClick = onClick, checked = selected, selected = selected, role = Role.RadioButton)
 
 private fun danmakuNote(status: String?): String? = when (status) {
     "unmatched" -> "没有找到这一集的弹幕"
@@ -639,45 +581,10 @@ private fun danmakuNote(status: String?): String? = when (status) {
     else -> null
 }
 
-@Composable
-private fun SpeedChoices(vm: PlayerViewModel, onDone: () -> Unit) {
-    PlayerViewModel.SPEEDS.forEach { value ->
-        Choice(speedLabel(value), selected = value == vm.speed) {
-            onDone()
-            vm.chooseSpeed(value)
-        }
-    }
-}
-
-@Composable
-private fun Heading(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-    )
-}
-
-@Composable
-private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
-    ListItem(
-        leadingContent = { RadioButton(selected = selected, onClick = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.selectable(selected = selected, onClick = onClick),
-    ) {
-        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-private fun qualityLabel(quality: Quality) = when (quality) {
-    Quality.Original -> "原始"
-    is Quality.Converted -> quality.tier.label
-}
-
 private fun tierText(tier: Tier) = "${tier.label}  ·  ${"%.1f".format(tier.defaultKbps / 1000f)} Mbps"
 
 internal fun speedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"
 
+private val Arrows = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
 private const val HINT_MS = 600L
 private val PANEL_WIDTH = 380.dp
