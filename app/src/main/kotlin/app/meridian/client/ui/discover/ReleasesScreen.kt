@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.meridian.client.ui.common.Chip
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.DiscoverItem
 import app.meridian.client.api.MeridianClient
@@ -49,7 +50,6 @@ import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiHorizontalDivider
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.Text
@@ -83,9 +83,9 @@ fun ReleasesScreen(
         pinnedHeight = if (sources == null) 0.dp else 52.dp,
         pinned = {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                item { MochiChip("全部", selected = vm.source == null, onClick = { vm.source = null }) }
+                item { Chip("全部", selected = vm.source == null, onClick = { vm.source = null }) }
                 items(sources.orEmpty(), key = { it.instanceId }) {
-                    MochiChip("${it.name} ${it.releases.size}", selected = vm.source == it.instanceId, onClick = { vm.source = it.instanceId })
+                    Chip("${it.name} ${it.releases.size}", selected = vm.source == it.instanceId, onClick = { vm.source = it.instanceId })
                 }
             }
         },

@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.meridian.client.ui.common.Chip
+import app.meridian.client.ui.common.TextMenu
 import app.meridian.client.R
 import app.meridian.client.SignedInScope
 import app.meridian.client.api.DiscoverItem
@@ -55,9 +57,6 @@ import kotlinx.collections.immutable.toImmutableList
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiChip
-import ui.feice.mochi.basic.MochiDropdown
-import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.Text
@@ -88,7 +87,7 @@ fun DiscoverScreen(
         actions = {
             if (vm.section == Section.Subscriptions && vm.points != null) MochiBarButton("积分上限", onClick = { limiting = true })
         },
-        pinnedHeight = if (charts) 112.dp else 52.dp,
+        pinnedHeight = if (charts) 100.dp else 52.dp,
         pinned = {
             Column(
                 Modifier.padding(horizontal = 16.dp).widthIn(max = 640.dp).fillMaxWidth(),
@@ -160,7 +159,7 @@ private fun Charts(vm: DiscoverViewModel, padding: PaddingValues, grid: LazyGrid
                 item(span = { GridItemSpan(maxLineSpan) }, key = "charts") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(vm.charts, key = { it.id }) {
-                            MochiChip(it.label, selected = it.id == vm.chart, onClick = { vm.chooseChart(it.id) })
+                            Chip(it.label, selected = it.id == vm.chart, onClick = { vm.chooseChart(it.id) })
                         }
                     }
                 }
@@ -206,20 +205,14 @@ private fun Filters(vm: DiscoverViewModel) {
 /** A button opening a menu; [any] names the filter while it is off, `null` when it cannot be off. */
 @Composable
 private fun FilterMenu(options: List<Pair<String, String>>, value: String?, any: String?, onPick: (String?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
     val all = if (any == null) options else listOf<Pair<String?, String>>(null to "不限") + options
-    MochiDropdown(
-        expanded = open,
-        onExpandedChange = { open = it },
-        items = remember(options, any) { all.map { MochiItem(it.second) }.toImmutableList() },
-        onItemClick = { onPick(all[it].first) },
-        selectedIndex = all.indexOfFirst { it.first == value },
-        buttonMinHeight = 40.dp,
-        buttonPadding = PaddingValues(start = 16.dp, end = 10.dp),
-    ) {
-        Text(options.firstOrNull { it.first == value }?.second ?: any.orEmpty(), style = MochiTheme.textStyles.labelLarge)
-        Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = null)
-    }
+    TextMenu(
+        label = options.firstOrNull { it.first == value }?.second ?: any.orEmpty(),
+        options = remember(options, any) { all.map { it.second } },
+        selected = all.indexOfFirst { it.first == value },
+        style = MochiTheme.textStyles.labelLarge,
+        veiled = true,
+    ) { onPick(all[it].first) }
 }
 
 private val Kinds = listOf("movie" to "电影", "tv" to "剧集", "anime" to "动画")

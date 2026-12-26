@@ -9,11 +9,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import app.meridian.client.container
 import ui.feice.mochi.theme.MochiGlass
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.darkColorScheme
+import ui.feice.mochi.theme.defaultTextStyles
 import ui.feice.mochi.theme.dynamicMochiColorScheme
 import ui.feice.mochi.theme.lightColorScheme
 import ui.feice.mochi.theme.mochiGlassMaterials
@@ -46,6 +50,30 @@ class AppLook(context: Context) {
     }
 }
 
+/**
+ * The library's own bars, menus and rows are set in Apple's sizes (17, 15 and 13), while its other
+ * styles come in Material's sizes and letter spacing, and look like another font next to them. These
+ * put all of them on the one scale.
+ */
+private val Type = defaultTextStyles().run {
+    fun TextStyle.at(size: Int, line: Int, weight: FontWeight) =
+        copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = 0.sp)
+    copy(
+        headlineLarge = headlineLarge.at(28, 34, FontWeight.Bold),
+        headlineMedium = headlineMedium.at(24, 30, FontWeight.Bold),
+        headlineSmall = headlineSmall.at(22, 28, FontWeight.Bold),
+        titleLarge = titleLarge.at(20, 25, FontWeight.Bold),
+        titleMedium = titleMedium.at(17, 22, FontWeight.SemiBold),
+        titleSmall = titleSmall.at(15, 20, FontWeight.SemiBold),
+        bodyLarge = bodyLarge.at(17, 24, FontWeight.Normal),
+        bodyMedium = bodyMedium.at(15, 21, FontWeight.Normal),
+        bodySmall = bodySmall.at(13, 18, FontWeight.Normal),
+        labelLarge = labelLarge.at(15, 20, FontWeight.Medium),
+        labelMedium = labelMedium.at(13, 18, FontWeight.Medium),
+        labelSmall = labelSmall.at(11, 14, FontWeight.Medium),
+    )
+}
+
 /** Glass bars, menus and sheets; wallpaper colors on Android 12+, dark as the viewer or the system says. */
 @Composable
 fun MeridianTheme(
@@ -67,5 +95,5 @@ fun MeridianTheme(
     val glass = remember(colors) {
         mochiGlassMaterials(MochiGlass(tint = colors.surface.copy(alpha = 0.4f), adaptive = false))
     }
-    MochiTheme(colors = colors, materials = glass, content = content)
+    MochiTheme(colors = colors, textStyles = Type, materials = glass, content = content)
 }

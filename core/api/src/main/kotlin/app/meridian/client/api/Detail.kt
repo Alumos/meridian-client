@@ -44,9 +44,10 @@ data class ItemDetail(
 
     /**
      * What the main button plays: for a series the episode being watched, else the first unwatched
-     * one after the last watched, else the first; for a movie its primary file.
+     * one after the last watched, else the first; for a movie its primary file. [chosen] is an
+     * episode the viewer picked instead.
      */
-    fun playTarget(): PlayTarget? {
+    fun playTarget(chosen: String? = null): PlayTarget? {
         if (!isSeries) {
             val file = primaryFileId ?: return null
             val progress = progressByFile[file]
@@ -60,7 +61,8 @@ data class ItemDetail(
         val started = ordered.filter { !it.isPlayed && it.positionMs > 0 }
             .maxByOrNull { it.seasonNumber * 100_000 + it.episodeNumber }
         val lastWatched = ordered.indexOfLast { it.isPlayed }
-        val episode = started
+        val episode = episodes.firstOrNull { it.id == chosen && it.primaryFileId != null }
+            ?: started
             ?: ordered.drop(lastWatched + 1).firstOrNull()
             ?: ordered.first()
         return PlayTarget(episode.primaryFileId!!, episode, if (episode.isPlayed) 0 else episode.positionMs)
@@ -105,12 +107,22 @@ data class ItemDetail(
     }
 
     /** The playable episode after [episodeId], across seasons; specials only follow specials. */
-    fun episodeAfter(episodeId: String?): Episode? {
+    fun episodeAfter(episodeId: String?): Episode? = episodeBeside(episodeId, 1)
+
+    fun episodeBefore(episodeId: String?): Episode? = episodeBeside(episodeId, -1)
+
+    private fun episodeBeside(episodeId: String?, step: Int): Episode? {
         val ordered = episodes.filter { it.primaryFileId != null }
             .sortedWith(compareBy({ it.seasonNumber == 0 }, { it.seasonNumber }, { it.episodeNumber }))
         val current = ordered.indexOfFirst { it.id == episodeId }
         if (current < 0) return null
-        return ordered.getOrNull(current + 1)?.takeIf { it.seasonNumber != 0 || ordered[current].seasonNumber == 0 }
+        return ordered.getOrNull(current + step)?.takeIf { (it.seasonNumber == 0) == (ordered[current].seasonNumber == 0) }
+    }
+
+    /** The playable episodes of the season [episodeId] is in, in order. */
+    fun episodesAround(episodeId: String?): List<Episode> {
+        val season = episodes.firstOrNull { it.id == episodeId }?.seasonNumber ?: return emptyList()
+        return episodes.filter { it.seasonNumber == season && it.primaryFileId != null }.sortedBy { it.episodeNumber }
     }
 }
 
@@ -179,6 +191,8 @@ data class CastMember(
     val name: String,
     val character: String? = null,
     val avatarSha256: String? = null,
+    /** For [worksOf]; only [people] fills it in. */
+    val personId: String? = null,
 )
 
 @Serializable

@@ -6,6 +6,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.view.accessibility.CaptioningManager
 import androidx.activity.compose.BackHandler
@@ -17,6 +20,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -35,6 +40,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -60,6 +68,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
@@ -74,10 +83,14 @@ import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
 import app.meridian.client.R
 import app.meridian.client.api.Tier
+import app.meridian.client.ui.common.AudioOutputSection
 import app.meridian.client.ui.common.Notice
+import app.meridian.client.ui.common.Segments
 import app.meridian.client.ui.common.Spinner
+import app.meridian.client.ui.home.episodeLabel
 import kotlin.math.roundToInt
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiButton
@@ -90,11 +103,16 @@ import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.theme.LocalContentColor
 import ui.feice.mochi.theme.MochiTheme
 
-internal enum class Panel { Quality, Tracks, Speed, Picture, Danmaku }
+internal enum class Panel { Quality, Audio, Subtitles, Speed, More, Danmaku, Info, Episodes }
 
-/** [inPip] shows the picture alone, for the small window. */
+/** [inPip] shows the picture alone, for the small window that [onPip] asks for. */
 @Composable
-fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
+fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit, onPip: (() -> Unit)?) {
+    val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
+
+    /** Nothing but the lock itself answers to touches. */
+    var locked by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(true) }
     var panel by remember { mutableStateOf<Panel?>(null) }
     var scrubbing by remember { mutableStateOf(false) }
@@ -106,7 +124,6 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
     var panY by remember { mutableFloatStateOf(0f) }
     val picture = pictureFrame(screen.width.toFloat(), screen.height.toFloat(), vm.aspect, vm.fitMode, zoom, panX, panY)
     val hidden = picture?.hiddenBelow(screen.height.toFloat()) ?: 0f
-    LaunchedEffect(hidden) { vm.pictureHidden(hidden) }
     var hint by remember { mutableStateOf<GestureHint?>(null) }
     val gestures = rememberGestures(
         vm = vm,
@@ -157,7 +174,39 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
         waiting = busy
     }
 
-    val showControls = controls && panel == null && !inPip && vm.failure == null
+    val fit: (FitMode) -> Unit = { mode ->
+        vm.chooseFit(mode)
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+    }
+    val actions = PlayerActions(
+        close = onBack,
+        open = { panel = it },
+        nextFit = {
+            val mode = FitMode.entries[(vm.fitMode.ordinal + 1) % FitMode.entries.size]
+            fit(mode)
+            val shown = GestureHint.Label(R.drawable.ic_aspect_ratio, mode.label)
+            hint = shown
+            scope.launch {
+                delay(HINT_MS)
+                if (hint === shown) hint = null
+            }
+        },
+        rotate = { activity?.turn() },
+        pip = onPip,
+        lock = { locked = true },
+    )
+    // Leaving by accident is what the lock is for; Back shows the way out of it instead.
+    BackHandler(enabled = locked) { controls = true }
+    LaunchedEffect(vm.failure) { if (vm.failure != null) locked = false }
+
+    val showControls = controls && !locked && panel == null && !inPip && vm.failure == null
+    val onScreen = picture?.visibleOn(screen.width.toFloat(), screen.height.toFloat())
+    // Dialogue at the bottom makes way for the seek bar and the buttons under it.
+    val covered = with(LocalDensity.current) { BottomControls.toPx() }
+    val raised = if (showControls && onScreen != null) onScreen.raisedAbove(screen.height - covered) else 0f
+    LaunchedEffect(hidden, raised) { vm.placePictureSubtitles(hidden, raised) }
     val pictureOnly = !controls && panel == null && !inPip && vm.failure == null
     val skippable = vm.introEnd != null || vm.inCredits
     CompositionLocalProvider(LocalContentColor provides Color.White) {
@@ -177,7 +226,13 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     controls = !controls
                 }
-                .pointerInput(inPip, panel == null) { if (!inPip && panel == null) detectPlayerGestures(gestures) },
+                .pointerInput(inPip, panel == null, locked) {
+                    when {
+                        inPip || panel != null -> Unit
+                        locked -> detectTapGestures { controls = !controls }
+                        else -> detectPlayerGestures(gestures)
+                    }
+                },
         ) {
             // Sized and placed by hand rather than scaled: the picture is a SurfaceView, which
             // ignores Compose's layer transforms.
@@ -186,18 +241,20 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
                 modifier = Modifier.placeAt(picture),
                 contentScale = if (vm.aspect == null) ContentScale.Fit else ContentScale.FillBounds,
             )
-            val onScreen = picture?.visibleOn(screen.width.toFloat(), screen.height.toFloat())
             if (!inPip) DanmakuLayer(vm, Modifier.placeAt(onScreen))
-            Subtitles(vm, onScreen?.let { it.width / it.height } ?: (16f / 9f), Modifier.placeAt(onScreen))
+            Subtitles(vm, raised, onScreen?.let { it.width / it.height } ?: (16f / 9f), Modifier.placeAt(onScreen))
 
             // The controls have a button in the middle; the spinner takes its place only without them.
             if (waiting && !showControls) Spinner(Modifier.align(Alignment.Center))
 
             if (!inPip) {
                 AnimatedVisibility(showControls, enter = fadeIn(), exit = fadeOut()) {
-                    PlayerControls(vm, showControls, onBack, onPanel = { panel = it }, onScrub = { scrubbing = it })
+                    PlayerControls(vm, showControls, actions, onScrub = { scrubbing = it })
                 }
-                SkipButton(vm, takesFocus = pictureOnly, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 20.dp, bottom = 124.dp))
+                if (locked && controls) Unlock { locked = false }
+                if (!locked) {
+                    SkipButton(vm, takesFocus = pictureOnly, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 20.dp, bottom = 164.dp))
+                }
                 hint?.let { GestureHintPill(it, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)) }
             }
 
@@ -220,12 +277,7 @@ fun PlayerScreen(vm: PlayerViewModel, inPip: Boolean, onBack: () -> Unit) {
             SidePanel(
                 panel.takeUnless { inPip },
                 vm,
-                onFit = { mode ->
-                    vm.chooseFit(mode)
-                    zoom = 1f
-                    panX = 0f
-                    panY = 0f
-                },
+                onFit = fit,
                 onDismiss = { panel = null },
             )
         }
@@ -369,7 +421,7 @@ private fun rememberGestures(
  * bars, and stay readable when it is enlarged.
  */
 @Composable
-private fun Subtitles(vm: PlayerViewModel, aspect: Float, modifier: Modifier) {
+private fun Subtitles(vm: PlayerViewModel, raised: Float, aspect: Float, modifier: Modifier) {
     val context = LocalContext.current
     val captioning = remember { context.getSystemService(CaptioningManager::class.java) }
     // The system's caption size still counts, under the viewer's own scale.
@@ -384,7 +436,8 @@ private fun Subtitles(vm: PlayerViewModel, aspect: Float, modifier: Modifier) {
             }
         },
         update = { view ->
-            view.setCues(arrangeCues(vm.cues, vm.secondaryText, vm.subtitleStyle, baseSize, aspect.takeIf { it > 0f } ?: (16f / 9f)))
+            val style = vm.subtitleStyle.run { copy(lift = maxOf(lift, raised)) }
+            view.setCues(arrangeCues(vm.cues, vm.secondaryText, style, baseSize, aspect.takeIf { it > 0f } ?: (16f / 9f)))
         },
         modifier = modifier,
     )
@@ -458,6 +511,8 @@ private fun BoxScope.SidePanel(panel: Panel?, vm: PlayerViewModel, onFit: (FitMo
         enter = slideInHorizontally { it },
         exit = slideOutHorizontally { it },
     ) {
+        // A long season scrolls by itself, and only what is on screen is made.
+        val scrolls = shown != Panel.Episodes
         Column(
             Modifier
                 // Leaves the picture in sight, and a place to tap, on an upright phone.
@@ -470,16 +525,19 @@ private fun BoxScope.SidePanel(panel: Panel?, vm: PlayerViewModel, onFit: (FitMo
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
                 .background(MochiTheme.colorScheme.background.copy(alpha = 0.88f))
-                .verticalScroll(rememberScrollState())
+                .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             when (shown) {
                 Panel.Quality -> QualityChoices(vm, onDismiss)
-                Panel.Tracks -> TrackChoices(vm)
+                Panel.Audio -> AudioChoices(vm)
+                Panel.Subtitles -> SubtitleChoices(vm)
                 Panel.Speed -> SpeedChoices(vm, onDismiss)
-                Panel.Picture -> PictureChoices(vm, onFit, onDismiss)
+                Panel.More -> PictureChoices(vm, onFit, onDismiss)
+                Panel.Info -> PlaybackInfo(vm)
+                Panel.Episodes -> EpisodeChoices(vm, onDismiss)
                 Panel.Danmaku -> Card { DanmakuControls(vm.danmakuSettings, vm::setDanmaku, note = danmakuNote(vm.danmakuStatus)) }
                 null -> Unit
             }
@@ -502,38 +560,91 @@ private fun QualityChoices(vm: PlayerViewModel, onDone: () -> Unit) {
     }
 }
 
-/** Picks stay open: audio, two subtitle tracks and their style are often set together. */
+/** Picks stay open, here and for subtitles: a track and its timing are often set together. */
 @Composable
-private fun TrackChoices(vm: PlayerViewModel) {
-    if (vm.audioChoices.size > 1) {
+private fun AudioChoices(vm: PlayerViewModel) {
+    if (vm.audioChoices.isNotEmpty()) {
         MochiListSection(header = "音轨") {
             vm.audioChoices.forEach { choice ->
                 Choice(choice.label, selected = choice.ordinal == vm.audioSelected) { vm.chooseAudio(choice.ordinal) }
             }
         }
     }
-    MochiListSection(header = "字幕") {
-        if (vm.textSelected != null) Toggle("AI 翻译", vm.translating, vm::translate)
-        Choice("关闭", selected = vm.textSelected == null) { vm.chooseText(null) }
-        vm.textChoices.forEach { choice ->
-            Choice(choice.label, selected = choice.key == vm.textSelected) {
-                if (choice.key == vm.secondarySelected) vm.chooseSecondary(null)
-                vm.chooseText(choice.key)
+    AudioOutputSection()
+    Card("音画同步") { DelayControl("声音", vm.audioDelay, vm::delayAudio) }
+}
+
+private enum class SubtitlePage(val label: String) { Main("主字幕"), Second("副字幕"), Style("样式") }
+
+@Composable
+private fun SubtitleChoices(vm: PlayerViewModel) {
+    // Part of the picture: there is nothing to style or to move.
+    val fixed = vm.burned != null && vm.secondarySelected == null
+    val pages = if (fixed) listOf(SubtitlePage.Main, SubtitlePage.Second) else SubtitlePage.entries
+    var picked by remember { mutableStateOf(SubtitlePage.Main) }
+    val page = picked.takeIf { it in pages } ?: SubtitlePage.Main
+    Segments(remember(pages) { pages.map { it.label }.toImmutableList() }, pages.indexOf(page), { picked = pages[it] }, Modifier.fillMaxWidth())
+    when (page) {
+        SubtitlePage.Main -> {
+            if (vm.textSelected != null) MochiListSection { Toggle("AI 翻译", vm.translating, vm::translate) }
+            MochiListSection {
+                Choice("关闭", selected = vm.textSelected == null) { vm.chooseText(null) }
+                vm.textChoices.forEach { choice ->
+                    Choice(choice.label, selected = choice.key == vm.textSelected) {
+                        if (choice.key == vm.secondarySelected) vm.chooseSecondary(null)
+                        vm.chooseText(choice.key)
+                    }
+                }
+            }
+        }
+        SubtitlePage.Second -> {
+            val pictures = vm.pictureChoices().map { it.key }
+            MochiListSection {
+                Choice("关闭", selected = vm.secondarySelected == null) { vm.chooseSecondary(null) }
+                vm.textChoices.filter { it.key != vm.textSelected && it.key !in pictures }.forEach { choice ->
+                    Choice(choice.label, selected = choice.key == vm.secondarySelected) { vm.chooseSecondary(choice.key) }
+                }
+            }
+        }
+        SubtitlePage.Style -> {
+            Card { SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles) }
+            Card("字幕同步") { DelayControl("字幕", vm.textDelay, vm::delayText) }
+        }
+    }
+}
+
+/** What is playing and with what, for when something looks or sounds wrong. */
+@Composable
+private fun PlaybackInfo(vm: PlayerViewModel) {
+    val lines = listOfNotNull(
+        "内核" to vm.kernel.label,
+        "画质" to qualityLabel(vm.quality),
+        vm.streams.firstOrNull { it.streamType == "video" }?.pictureFacts?.takeIf { it.isNotEmpty() }?.let { "片源" to it.joinToString(" · ") },
+        vm.audioChoices.firstOrNull { it.ordinal == vm.audioSelected }?.let { "音轨" to it.label },
+        vm.textChoices.firstOrNull { it.key == vm.textSelected }?.let { "字幕" to it.label },
+    )
+    Card {
+        lines.forEach { (name, value) ->
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, style = MochiTheme.textStyles.labelMedium, color = MochiTheme.colorScheme.onSurfaceVariant)
+                Text(value, style = MochiTheme.textStyles.bodyMedium)
             }
         }
     }
-    val pictures = vm.pictureChoices().map { it.key }
-    val others = vm.textChoices.filter { it.key != vm.textSelected && it.key !in pictures }
-    if (others.isNotEmpty()) {
-        MochiListSection(header = "副字幕") {
-            Choice("关闭", selected = vm.secondarySelected == null) { vm.chooseSecondary(null) }
-            others.forEach { choice ->
-                Choice(choice.label, selected = choice.key == vm.secondarySelected) { vm.chooseSecondary(choice.key) }
+}
+
+/** Opens at the episode that is playing. */
+@Composable
+private fun EpisodeChoices(vm: PlayerViewModel, onDone: () -> Unit) {
+    val current = vm.episodes.indexOfFirst { it.id == vm.episodeId }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
+    LazyColumn(state = list) {
+        items(vm.episodes, key = { it.id }) { episode ->
+            Choice(episodeLabel(episode.seasonNumber, episode.episodeNumber, episode.title).orEmpty(), selected = episode.id == vm.episodeId) {
+                onDone()
+                vm.playEpisode(episode)
             }
         }
-    }
-    if (vm.textSelected != null && vm.burned == null || vm.secondarySelected != null) {
-        Card("字幕样式") { SubtitleStyleControls(vm.subtitleStyle, vm::styleSubtitles) }
     }
 }
 
@@ -587,5 +698,13 @@ private fun tierText(tier: Tier) = "${tier.label}  ·  ${"%.1f".format(tier.defa
 internal fun speedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"
 
 private val Arrows = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+
+/** Stands the picture up or lays it down, until the player closes. */
+private fun Activity.turn() {
+    val upright = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    requestedOrientation = if (upright) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+}
+
 private const val HINT_MS = 600L
+private val BottomControls = 96.dp
 private val PANEL_WIDTH = 380.dp

@@ -1,5 +1,6 @@
 package app.meridian.client.ui.detail
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -12,16 +13,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -54,10 +56,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -73,6 +78,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.meridian.client.R
 import app.meridian.client.SignedInScope
+import app.meridian.client.api.CastMember
 import app.meridian.client.api.Episode
 import app.meridian.client.api.ItemDetail
 import app.meridian.client.api.PlayTarget
@@ -81,6 +87,12 @@ import app.meridian.client.api.SkipRule
 import app.meridian.client.api.formatClock
 import app.meridian.client.api.parseClock
 import app.meridian.client.ui.LocalSideBar
+import app.meridian.client.ui.common.AudioOutputSection
+import app.meridian.client.ui.common.Chip
+import app.meridian.client.ui.common.EdgeFade
+import app.meridian.client.ui.common.TextMenu
+import app.meridian.client.ui.common.scrollEdge
+import app.meridian.client.ui.common.switchesAudioOutput
 import app.meridian.client.ui.common.BarMenu
 import app.meridian.client.ui.common.Failure
 import app.meridian.client.ui.common.Field
@@ -101,15 +113,12 @@ import app.meridian.client.ui.home.episodeLabel
 import app.meridian.client.ui.player.TrackPick
 import coil3.compose.AsyncImage
 import java.util.Locale
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiContextMenu
-import ui.feice.mochi.basic.MochiDropdown
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiProgressBar
@@ -133,11 +142,12 @@ fun DetailScreen(
     onPlay: (fileId: String, title: String, subtitle: String?, tracks: TrackPick?) -> Unit,
     onOpen: (String) -> Unit,
     onOpenCollection: (tmdbId: Long, name: String) -> Unit,
+    onOpenPerson: (personId: String, name: String) -> Unit,
 ) {
     val vm = viewModel(key = itemId) { DetailViewModel(signedIn.client, itemId, onSessionExpired) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshQuietly() }
     var editingSkips by rememberSaveable { mutableStateOf(false) }
-    var pickingTracks by rememberSaveable { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf<Picking?>(null) }
     val ready = vm.state as? DetailState.Ready
     val surface = MochiTheme.colorScheme.surface
     val backdrop = rememberMochiBackdrop(surface)
@@ -152,9 +162,10 @@ fun DetailScreen(
                     vm,
                     signedIn,
                     onPlay = { file, title, subtitle -> onPlay(file, title, subtitle, vm.tracks.takeIf { it != TrackPick() }) },
-                    onPickTracks = { pickingTracks = true },
+                    onPick = { picking = it },
                     onOpen = onOpen,
                     onOpenCollection = onOpenCollection,
+                    onOpenPerson = onOpenPerson,
                 )
             }
         }
@@ -173,7 +184,13 @@ fun DetailScreen(
     }
     Notice(vm.notice) { vm.notice = null }
     if (editingSkips && ready != null) SkipRulesSheet(ready.detail, vm) { editingSkips = false }
-    if (pickingTracks && ready != null) TrackSheet(ready.detail, vm) { pickingTracks = false }
+    ready?.detail?.let { detail ->
+        when (picking) {
+            Picking.Audio -> AudioSheet(detail, vm) { picking = null }
+            Picking.Subtitles -> SubtitleSheet(detail, vm) { picking = null }
+            null -> Unit
+        }
+    }
 }
 
 @Composable
@@ -182,14 +199,17 @@ private fun DetailContent(
     vm: DetailViewModel,
     signedIn: SignedInScope,
     onPlay: (String, String, String?) -> Unit,
-    onPickTracks: () -> Unit,
+    onPick: (Picking) -> Unit,
     onOpen: (String) -> Unit,
     onOpenCollection: (Long, String) -> Unit,
+    onOpenPerson: (String, String) -> Unit,
 ) {
     val item = detail.item
-    val target = detail.playTarget()
+    val target = detail.playTarget(vm.chosen)
     val surface = MochiTheme.colorScheme.surface
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val bar = with(LocalDensity.current) { (pagePadding().calculateTopPadding() + MochiTitleBarDefaults.Height).roundToPx() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val portrait = maxWidth < 600.dp
         val artwork = if (portrait) {
@@ -208,7 +228,7 @@ private fun DetailContent(
                     list.firstVisibleItemScrollOffset > with(density) { (heroHeight - MochiTitleBarDefaults.Height - 64.dp).toPx() }
             }
         }
-        val veil = animateFloatAsState(if (covered) 0.94f else 0f, label = "veil")
+        val veil = animateFloatAsState(if (covered) 1f else 0f, label = "veil")
         LazyColumn(
             state = list,
             modifier = Modifier.fillMaxSize().drawBehind { drawRect(background.value) },
@@ -217,20 +237,21 @@ private fun DetailContent(
             item(key = "hero") { Hero(item.title, item.logoPath, artwork, heroHeight, background, signedIn) }
             item(key = "summary") {
                 Box(Modifier.fillMaxWidth().padding(start = LocalSideBar.current), contentAlignment = Alignment.TopCenter) {
-                    Summary(detail, target, vm, onPlay, onPickTracks)
+                    Summary(detail, target, vm, onPlay, onPick)
                 }
             }
             if (detail.isSeries && detail.playableSeasons.isNotEmpty()) {
                 item(key = "episodes") {
                     Episodes(detail, vm, target, signedIn) { episode ->
-                        episode.primaryFileId?.let { file ->
-                            onPlay(file, item.title, episodeLabel(episode.seasonNumber, episode.episodeNumber, episode.title))
-                        }
+                        vm.chosen = episode.id
+                        // What the page now says about it is above; bring that back if it was scrolled away.
+                        if (list.firstVisibleItemIndex > 0) scope.launch { list.animateScrollToItem(1, -bar) }
                     }
                 }
             }
-            if (detail.cast.isNotEmpty()) {
-                item(key = "cast") { Cast(detail, signedIn) }
+            val people = vm.people.ifEmpty { detail.cast }
+            if (people.isNotEmpty()) {
+                item(key = "cast") { Cast(people, signedIn, onOpenPerson) }
             }
             item.collection?.takeIf { vm.collectionItems.isNotEmpty() }?.let { collection ->
                 item(key = "collection") {
@@ -256,9 +277,8 @@ private fun DetailContent(
         Box(
             Modifier
                 .fillMaxWidth()
-                .drawBehind { drawRect(background.value, alpha = veil.value) }
-                .statusBarsPadding()
-                .height(MochiTitleBarDefaults.Height),
+                .height(pagePadding().calculateTopPadding() + MochiTitleBarDefaults.Height + EdgeFade)
+                .scrollEdge({ background.value }, { veil.value }),
         )
     }
 }
@@ -294,7 +314,7 @@ private fun Summary(
     target: PlayTarget?,
     vm: DetailViewModel,
     onPlay: (String, String, String?) -> Unit,
-    onPickTracks: () -> Unit,
+    onPick: (Picking) -> Unit,
 ) {
     val item = detail.item
     val muted = MochiTheme.colorScheme.onSurfaceVariant
@@ -360,14 +380,21 @@ private fun Summary(
                 )
             }
             val file = target?.mediaFileId
-            if (detail.audioTracks(file).size > 1 || detail.subtitleTracks(file).isNotEmpty()) {
-                MochiIconButton(onClick = onPickTracks, colors = colors) {
-                    Icon(painterResource(R.drawable.ic_headphones), contentDescription = "音轨和字幕")
+            val context = LocalContext.current
+            if (file != null && (detail.audioTracks(file).size > 1 || remember { context.switchesAudioOutput() })) {
+                MochiIconButton(onClick = { onPick(Picking.Audio) }, colors = colors) {
+                    Icon(painterResource(R.drawable.ic_headphones), contentDescription = "音轨和播放设备")
+                }
+            }
+            if (detail.subtitleTracks(file).isNotEmpty()) {
+                MochiIconButton(onClick = { onPick(Picking.Subtitles) }, colors = colors) {
+                    Icon(painterResource(R.drawable.ic_subtitles), contentDescription = "字幕")
                 }
             }
         }
         val episode = target?.episode
-        val overview = item.overview?.takeIf { it.isNotBlank() }
+        val overview = episode?.overview?.takeIf { it.isNotBlank() && episode.id == vm.chosen }
+            ?: item.overview?.takeIf { it.isNotBlank() }
         if (overview != null) {
             Overview(
                 buildAnnotatedString {
@@ -412,7 +439,7 @@ private fun SiteMark(name: String, background: Brush, color: Color) {
 
 @Composable
 private fun Overview(text: AnnotatedString) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(text) { mutableStateOf(false) }
     BasicText(
         text,
         style = MochiTheme.textStyles.bodyMedium.copy(color = MochiTheme.colorScheme.onSurfaceVariant),
@@ -427,7 +454,7 @@ private fun Overview(text: AnnotatedString) {
  * row of episode cards that starts at the one the play button would play.
  */
 @Composable
-private fun Episodes(detail: ItemDetail, vm: DetailViewModel, target: PlayTarget?, signedIn: SignedInScope, onPlay: (Episode) -> Unit) {
+private fun Episodes(detail: ItemDetail, vm: DetailViewModel, target: PlayTarget?, signedIn: SignedInScope, onChoose: (Episode) -> Unit) {
     val season = vm.season ?: return
     val episodes = remember(detail, season) {
         detail.episodes.filter { it.seasonNumber == season }.sortedBy { it.episodeNumber }
@@ -442,23 +469,15 @@ private fun Episodes(detail: ItemDetail, vm: DetailViewModel, target: PlayTarget
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val seasons = detail.playableSeasons
-            val name: @Composable () -> Unit = {
-                Text(seasonName(detail, season), style = MochiTheme.textStyles.titleLarge.copy(fontWeight = FontWeight.Bold))
-            }
             if (seasons.size > 1) {
-                var menu by remember { mutableStateOf(false) }
-                MochiDropdown(
-                    expanded = menu,
-                    onExpandedChange = { menu = it },
-                    items = remember(detail) { seasons.map { MochiItem(seasonName(detail, it)) }.toImmutableList() },
-                    onItemClick = { vm.season = seasons[it] },
-                    selectedIndex = seasons.indexOf(season),
-                ) {
-                    name()
-                    Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = null)
-                }
+                TextMenu(
+                    label = seasonName(detail, season),
+                    options = remember(detail) { seasons.map { seasonName(detail, it) } },
+                    selected = seasons.indexOf(season),
+                    style = MochiTheme.textStyles.titleLarge,
+                ) { vm.season = seasons[it] }
             } else {
-                name()
+                Text(seasonName(detail, season), style = MochiTheme.textStyles.titleLarge)
             }
             Spacer(Modifier.weight(1f))
             MochiIconButton(onClick = { scope.launch { row.animateScrollToItem(0) } }, colors = veiledButton(), size = 40.dp) {
@@ -475,13 +494,18 @@ private fun Episodes(detail: ItemDetail, vm: DetailViewModel, target: PlayTarget
         val size = if (episodes.size <= 100) 10 else 50
         if (episodes.size > size) {
             val ranges = remember(episodes, size) { episodes.chunked(size) }
-            val current by remember(size) { derivedStateOf { row.firstVisibleItemIndex / size } }
-            val chips = rememberLazyListState()
-            LaunchedEffect(current) { chips.animateScrollToItem((current - 1).coerceAtLeast(0)) }
+            // The last few episodes never reach the left edge, so the end of the row counts as theirs.
+            val current by remember(row, size) {
+                derivedStateOf {
+                    if (row.canScrollBackward && !row.canScrollForward) ranges.lastIndex else row.firstVisibleItemIndex / size
+                }
+            }
+            val chips = key(season) { rememberLazyListState() }
+            LaunchedEffect(chips, current) { chips.animateScrollToItem((current - 1).coerceAtLeast(0)) }
             LazyRow(state = chips, contentPadding = PaddingValues(start = LocalSideBar.current + 20.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(ranges.size) { i ->
                     val chunk = ranges[i]
-                    MochiChip(
+                    Chip(
                         label = "${chunk.first().episodeNumber}-${chunk.last().episodeNumber}",
                         selected = i == current,
                         onClick = { scope.launch { row.animateScrollToItem(i * size) } },
@@ -496,13 +520,13 @@ private fun Episodes(detail: ItemDetail, vm: DetailViewModel, target: PlayTarget
                     current = episode.id == target?.episode?.id,
                     signedIn = signedIn,
                     onMarkPlayed = { file -> vm.setPlayed(file, !episode.isPlayed) },
-                ) { onPlay(episode) }
+                ) { onChoose(episode) }
             }
         }
     }
 }
 
-/** Tap plays; a long press offers to mark the episode watched or not. */
+/** Tap makes the page about this episode; a long press offers to mark the episode watched or not. */
 @Composable
 private fun EpisodeCard(
     episode: Episode,
@@ -519,7 +543,7 @@ private fun EpisodeCard(
         enabled = file != null,
     ) {
         Column(
-            Modifier.width(EpisodeWidth).tappable(shape, enabled = file != null, onClick = onClick),
+            Modifier.width(EpisodeWidth).semantics { selected = current }.tappable(shape, enabled = file != null, onClick = onClick),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Box(
@@ -589,7 +613,7 @@ private fun Section(title: String, onMore: (() -> Unit)? = null, content: LazyLi
                 .then(if (onMore != null) Modifier.tappable(RoundedCornerShape(12.dp), onClick = onMore) else Modifier)
                 .padding(horizontal = 8.dp, vertical = 2.dp),
         ) {
-            Text(title, style = MochiTheme.textStyles.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MochiTheme.textStyles.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (onMore != null) Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null)
         }
         LazyRow(
@@ -609,26 +633,35 @@ private fun MediaInfo(detail: ItemDetail, file: String?) {
         Triple("字幕", R.drawable.ic_subtitles, detail.subtitleTracks(file).map { it.label }),
     ).filter { it.third.isNotEmpty() }
     Section("媒体信息") {
-        items(cards, key = { it.first }) { (name, icon, lines) ->
-            Column(
-                Modifier
-                    .width(236.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MochiTheme.colorScheme.onSurface.copy(alpha = 0.07f))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text(name, style = MochiTheme.textStyles.titleSmall)
-                }
-                lines.take(MAX_TRACK_LINES).forEach {
-                    Text(it, style = MochiTheme.textStyles.bodySmall, color = MochiTheme.colorScheme.onSurfaceVariant)
-                }
-                if (lines.size > MAX_TRACK_LINES) {
-                    Text("+${lines.size - MAX_TRACK_LINES}", style = MochiTheme.textStyles.labelMedium)
-                }
+        // One item rather than three: a lazy row does not let cards take the height of the tallest.
+        item {
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                cards.forEach { (name, icon, lines) -> TrackCard(name, icon, lines) }
             }
+        }
+    }
+}
+
+@Composable
+private fun TrackCard(name: String, @DrawableRes icon: Int, lines: List<String>) {
+    Column(
+        Modifier
+            .width(236.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MochiTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(name, style = MochiTheme.textStyles.titleSmall)
+        }
+        lines.take(MAX_TRACK_LINES).forEach {
+            Text(it, style = MochiTheme.textStyles.bodySmall, color = MochiTheme.colorScheme.onSurfaceVariant)
+        }
+        if (lines.size > MAX_TRACK_LINES) {
+            Text("+${lines.size - MAX_TRACK_LINES}", style = MochiTheme.textStyles.labelMedium)
         }
     }
 }
@@ -636,10 +669,15 @@ private fun MediaInfo(detail: ItemDetail, file: String?) {
 private const val MAX_TRACK_LINES = 6
 
 @Composable
-private fun Cast(detail: ItemDetail, signedIn: SignedInScope) {
+private fun Cast(people: List<CastMember>, signedIn: SignedInScope, onOpen: (String, String) -> Unit) {
     Section("演职人员") {
-        items(detail.cast.take(24)) { member ->
-            Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        items(people) { member ->
+            Column(
+                Modifier.width(76.dp).tappable(RoundedCornerShape(12.dp), enabled = member.personId != null) {
+                    member.personId?.let { onOpen(it, member.name) }
+                },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 AsyncImage(
                     model = signedIn.client.imageUrl(member.avatarSha256, 185),
                     contentDescription = null,
@@ -670,33 +708,39 @@ private fun Cast(detail: ItemDetail, signedIn: SignedInScope) {
         }
     }
 }
-/**
- * Audio and subtitles of the file the play button starts, picked before playing. Sidecar subtitles
- * only show up once playback has started, so they are chosen in the player.
- */
+
+private enum class Picking { Audio, Subtitles }
+
+/** The audio track of the file the play button starts, picked before playing, and what the sound comes out of. */
 @Composable
-private fun TrackSheet(detail: ItemDetail, vm: DetailViewModel, onDismiss: () -> Unit) {
-    val file = detail.playTarget()?.mediaFileId
-    val audio = detail.audioTracks(file)
-    val subtitles = detail.subtitleTracks(file)
-    val picked = vm.tracks
-    Sheet("音轨和字幕", onDismiss) {
+private fun AudioSheet(detail: ItemDetail, vm: DetailViewModel, onDismiss: () -> Unit) {
+    val audio = detail.audioTracks(detail.playTarget(vm.chosen)?.mediaFileId)
+    Sheet("音频", onDismiss) {
         MochiSheetContent(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            if (audio.size > 1) {
-                val current = picked.audio ?: audio.indexOfFirst { it.isDefault }.coerceAtLeast(0)
+            if (audio.isNotEmpty()) {
+                val current = vm.tracks.audio ?: audio.indexOfFirst { it.isDefault }.coerceAtLeast(0)
                 MochiListSection(header = "音轨") {
                     audio.forEachIndexed { i, track ->
-                        MochiListRow(track.label, onClick = { vm.tracks = picked.copy(audio = i) }, checked = i == current)
+                        MochiListRow(track.label, onClick = { vm.tracks = vm.tracks.copy(audio = i) }, checked = i == current)
                     }
                 }
             }
-            if (subtitles.isNotEmpty()) {
-                val choices = listOf("自动" to TrackPick.Text.Auto, "关闭" to TrackPick.Text.Off) +
-                    subtitles.mapIndexed { i, track -> track.label to TrackPick.Text.Embedded(i + 1, track.label) }
-                MochiListSection(header = "字幕") {
-                    choices.forEach { (label, choice) ->
-                        MochiListRow(label, onClick = { vm.tracks = picked.copy(text = choice) }, checked = picked.text == choice)
-                    }
+            AudioOutputSection()
+        }
+    }
+}
+
+/** Subtitles inside that file. Sidecar ones only show up once playback has started, so they are chosen in the player. */
+@Composable
+private fun SubtitleSheet(detail: ItemDetail, vm: DetailViewModel, onDismiss: () -> Unit) {
+    val choices = listOf("自动" to TrackPick.Text.Auto, "关闭" to TrackPick.Text.Off) +
+        detail.subtitleTracks(detail.playTarget(vm.chosen)?.mediaFileId)
+            .mapIndexed { i, track -> track.label to TrackPick.Text.Embedded(i + 1, track.label) }
+    Sheet("字幕", onDismiss) {
+        MochiSheetContent {
+            MochiListSection {
+                choices.forEach { (label, choice) ->
+                    MochiListRow(label, onClick = { vm.tracks = vm.tracks.copy(text = choice) }, checked = vm.tracks.text == choice)
                 }
             }
         }
@@ -733,8 +777,8 @@ private fun SkipRulesSheet(detail: ItemDetail, vm: DetailViewModel, onDismiss: (
             val seasons = if (detail.isSeries) detail.playableSeasons else emptyList()
             if (seasons.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { MochiChip("全剧", selected = season == null, onClick = { season = null }) }
-                    items(seasons) { MochiChip(seasonName(detail, it), selected = season == it, onClick = { season = it }) }
+                    item { Chip("全剧", selected = season == null, onClick = { season = null }) }
+                    items(seasons) { Chip(seasonName(detail, it), selected = season == it, onClick = { season = it }) }
                 }
             }
             val keyboard = KeyboardOptions(keyboardType = KeyboardType.Ascii)

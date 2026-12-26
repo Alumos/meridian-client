@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -74,6 +74,8 @@ import app.meridian.client.api.NextUp
 import app.meridian.client.api.formatClock
 import app.meridian.client.ui.LocalSideBar
 import app.meridian.client.ui.LocalSignedIn
+import app.meridian.client.ui.common.EdgeFade
+import app.meridian.client.ui.common.scrollEdge
 import app.meridian.client.ui.common.Failure
 import app.meridian.client.ui.common.Icon
 import app.meridian.client.ui.common.LibraryCover
@@ -155,7 +157,7 @@ private fun HomeContent(
                     list.firstVisibleItemScrollOffset > with(density) { (heroHeight - 120.dp).toPx() }
             }
         }
-        val veil = animateFloatAsState(if (covered) 0.94f else 0f, label = "veil")
+        val veil = animateFloatAsState(if (covered) 1f else 0f, label = "veil")
         val padding = pagePadding()
         val backdrop = rememberMochiBackdrop(surface)
         LazyColumn(
@@ -182,8 +184,8 @@ private fun HomeContent(
         Box(
             Modifier
                 .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .drawBehind { drawRect(background.value, alpha = veil.value) },
+                .height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + EdgeFade)
+                .scrollEdge({ background.value }, { veil.value }),
         )
         CompositionLocalProvider(LocalMochiBackdrop provides backdrop) {
             MochiBarIconButton(onOpenFavorites, Modifier.align(Alignment.TopEnd).padding(padding).padding(horizontal = 16.dp)) {

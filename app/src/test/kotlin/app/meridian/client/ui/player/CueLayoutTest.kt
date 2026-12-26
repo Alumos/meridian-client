@@ -66,6 +66,17 @@ class CueLayoutTest {
     }
 
     @Test
+    fun `WebVTT dialogue, numbered from the bottom, is sized and moved like any other`() {
+        fun row(text: String, line: Float) = Cue.Builder().setText(text).setPosition(0.5f).setLine(line, Cue.LINE_TYPE_NUMBER).build()
+        val laid = arrangeCues(listOf(row("甲", -1f), row("乙", -2f)), style = SubtitleStyle(scale = 2f, lift = 0.1f), baseSize = 0.05f)
+        assertThat(laid.of("甲").textSize).isWithin(1e-5f).of(0.1f)
+        assertThat(laid.of("甲").line).isWithin(1e-4f).of(0.82f)
+        assertThat(laid.of("乙").line).isLessThan(0.82f)
+        // Rows counted from the top are signs, and stay.
+        assertThat(arrangeCues(listOf(row("丙", 0f)), style = SubtitleStyle(lift = 0.1f)).single().line).isEqualTo(0f)
+    }
+
+    @Test
     fun `a second track goes above the dialogue at the bottom, or at the bottom alone`() {
         val laid = arrangeCues(
             listOf(cue("原文", 0.04f), cue("译文", 0.06f), cue("标注", 0.05f, line = 0.1f, anchor = Cue.ANCHOR_TYPE_START)),

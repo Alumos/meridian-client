@@ -2,22 +2,27 @@ package app.meridian.client.ui.player
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
 import androidx.core.content.edit
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 
-/** ExoPlayer's settings, of which mpv follows [decoder] and [maxBufferMs]; a player reads them when it is built. */
+/** ExoPlayer's settings, of which mpv follows [decoder] and the buffers; a player reads them when it is built. */
 data class ExoSettings(
     val decoder: Decoder = Decoder.Hardware,
     val tunneling: Boolean = false,
-    val startBufferMs: Int = 2_500,
+    val startBufferMs: Int = 500,
     val maxBufferMs: Int = 50_000,
     val passthrough: Boolean = true,
     val floatOutput: Boolean = false,
@@ -32,22 +37,28 @@ data class ExoSettings(
     fun save(prefs: SharedPreferences) = prefs.edit {
         putString("exo_decoder", decoder.name)
         putBoolean("exo_tunneling", tunneling)
-        putInt("exo_start_buffer_ms", startBufferMs)
+        putInt(START_BUFFER, startBufferMs)
         putInt("exo_max_buffer_ms", maxBufferMs)
         putBoolean("exo_passthrough", passthrough)
         putBoolean("exo_float_output", floatOutput)
     }
 
     companion object {
-        val START_BUFFERS = listOf(1_000, 2_500, 5_000)
+        private const val START_BUFFER = "start_buffer_ms"
+
+        /** Where it was kept while 2.5 s was the default, which was saved along with any other setting. */
+        private const val OLD_START_BUFFER = "exo_start_buffer_ms"
+        private const val OLD_DEFAULT = 2_500
+        val START_BUFFERS = listOf(500, 1_000, 2_500, 5_000)
         val MAX_BUFFERS = listOf(50_000, 120_000, 300_000)
 
         fun read(prefs: SharedPreferences): ExoSettings {
             val d = ExoSettings()
+            val old = prefs.getInt(OLD_START_BUFFER, OLD_DEFAULT).takeIf { it != OLD_DEFAULT } ?: d.startBufferMs
             return ExoSettings(
                 decoder = Decoder.entries.firstOrNull { it.name == prefs.getString("exo_decoder", null) } ?: d.decoder,
                 tunneling = prefs.getBoolean("exo_tunneling", d.tunneling),
-                startBufferMs = prefs.getInt("exo_start_buffer_ms", d.startBufferMs).takeIf { it in START_BUFFERS } ?: d.startBufferMs,
+                startBufferMs = prefs.getInt(START_BUFFER, old).takeIf { it in START_BUFFERS } ?: d.startBufferMs,
                 maxBufferMs = prefs.getInt("exo_max_buffer_ms", d.maxBufferMs).takeIf { it in MAX_BUFFERS } ?: d.maxBufferMs,
                 passthrough = prefs.getBoolean("exo_passthrough", d.passthrough),
                 floatOutput = prefs.getBoolean("exo_float_output", d.floatOutput),
@@ -68,18 +79,54 @@ internal class DecoderOrder(@Volatile var softwareFirst: Boolean) : MediaCodecSe
     }
 }
 
+/** How much later than the picture sound and subtitles come; negative for earlier. Read as they play. */
+internal class Sync {
+    @Volatile var audioUs = 0L
+    @Volatile var textUs = 0L
+}
+
 /** A decoder that fails to start (common on TVs) gives way to the next one the system offers. */
-internal fun ExoSettings.renderers(context: Context, order: DecoderOrder): DefaultRenderersFactory {
+internal fun ExoSettings.renderers(context: Context, order: DecoderOrder, sync: Sync): DefaultRenderersFactory {
     val passthrough = passthrough
     val factory = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
-            if (passthrough) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
-            // Reporting plain PCM only makes the player decode every track itself instead of sending the bitstream on.
-            return DefaultAudioSink.Builder(context)
-                .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .build()
+            val sink = if (passthrough) {
+                super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams) ?: return null
+            } else {
+                // Reporting plain PCM only makes the player decode every track itself instead of sending the bitstream on.
+                DefaultAudioSink.Builder(context)
+                    .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+            // The picture follows the clock of the sound: a clock that runs ahead leaves the sound behind.
+            return object : ForwardingAudioSink(sink) {
+                override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+                    val position = super.getCurrentPositionUs(sourceEnded)
+                    return if (position == AudioSink.CURRENT_POSITION_NOT_SET) position else position + sync.audioUs
+                }
+            }
+        }
+
+        override fun buildTextRenderers(
+            context: Context,
+            output: TextOutput,
+            outputLooper: Looper,
+            extensionRendererMode: Int,
+            out: ArrayList<Renderer>,
+        ) {
+            val first = out.size
+            super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+            for (i in first until out.size) {
+                out[i] = object : ForwardingRenderer(out[i]) {
+                    override fun render(positionUs: Long, elapsedRealtimeUs: Long) =
+                        super.render(positionUs - sync.textUs, elapsedRealtimeUs)
+
+                    override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long) =
+                        super.getDurationToProgressUs(positionUs - sync.textUs, elapsedRealtimeUs)
+                }
+            }
         }
     }
     factory.setEnableDecoderFallback(true)

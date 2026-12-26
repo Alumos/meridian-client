@@ -9,8 +9,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-// The server's Emby-compatible side takes the same session token, and answers two things its own
-// API does not: a longer list of titles in progress, and works like a given one.
+// The server's Emby-compatible side takes the same session token, and answers what its own API does
+// not: a longer list of titles in progress, works like a given one, and the works of a person.
 
 private val EmbyJson = Json {
     ignoreUnknownKeys = true
@@ -19,7 +19,10 @@ private val EmbyJson = Json {
 }
 
 @Serializable
-private data class EmbyItems(@SerialName("Items") val items: List<EmbyItem> = emptyList())
+private data class EmbyItems(
+    @SerialName("Items") val items: List<EmbyItem> = emptyList(),
+    @SerialName("TotalRecordCount") val total: Long = 0,
+)
 
 @Serializable
 private data class EmbyItem(
@@ -38,6 +41,16 @@ private data class EmbyItem(
     @SerialName("ParentBackdropImageTags") val parentBackdrops: List<String> = emptyList(),
     @SerialName("UserData") val userData: EmbyUserData = EmbyUserData(),
     @SerialName("MediaSources") val sources: List<EmbySource> = emptyList(),
+    @SerialName("People") val people: List<EmbyPerson> = emptyList(),
+)
+
+@Serializable
+private data class EmbyPerson(
+    @SerialName("Id") val id: String,
+    @SerialName("Name") val name: String = "",
+    @SerialName("Role") val role: String? = null,
+    @SerialName("Type") val type: String = "",
+    @SerialName("PrimaryImageTag") val image: String? = null,
 )
 
 @Serializable
@@ -52,7 +65,7 @@ private data class EmbySource(@SerialName("Id") val id: String)
 
 private const val TICKS_PER_MS = 10_000L
 
-private suspend fun MeridianClient.emby(path: String, vararg parameters: Pair<String, Any>): List<EmbyItem> {
+private suspend inline fun <reified T> MeridianClient.emby(path: String, vararg parameters: Pair<String, Any>): T {
     val response = http.get("emby/$path") {
         token?.let { header("X-Emby-Token", it) }
         parameters.forEach { (name, value) -> parameter(name, value) }
@@ -60,12 +73,12 @@ private suspend fun MeridianClient.emby(path: String, vararg parameters: Pair<St
     if (!response.status.isSuccess()) {
         throw MeridianException(response.status.value, "", "请求失败（HTTP ${response.status.value}）")
     }
-    return EmbyJson.decodeFromString<EmbyItems>(response.bodyAsText()).items
+    return EmbyJson.decodeFromString<T>(response.bodyAsText())
 }
 
 /** Everything in progress, latest first, up to the server's limit of 50; the home page has only 12. */
 suspend fun MeridianClient.allContinueWatching(): List<ContinueWatching> =
-    emby("Users/me/Items/Resume", "Limit" to 50, "Fields" to "MediaSources").mapNotNull { item ->
+    emby<EmbyItems>("Users/me/Items/Resume", "Limit" to 50, "Fields" to "MediaSources").items.mapNotNull { item ->
         val file = item.sources.firstOrNull()?.id ?: return@mapNotNull null
         val episode = item.type == "Episode"
         ContinueWatching(
@@ -86,16 +99,47 @@ suspend fun MeridianClient.allContinueWatching(): List<ContinueWatching> =
 
 /** Works in the library sharing genres or cast with [itemId], closest first. */
 suspend fun MeridianClient.similar(itemId: String): List<ItemCard> =
-    emby("Items/$itemId/Similar", "Limit" to 20).map { item ->
-        ItemCard(
-            id = item.id,
-            libraryId = "",
-            mediaKind = if (item.type == "Movie") "movie" else "tv",
-            title = item.name,
-            releaseYear = item.year,
-            posterPath = item.imageTags["Primary"],
-            ratingTmdb = item.rating,
-            unplayedEpisodeCount = item.userData.unplayed ?: 0,
-            isPlayed = item.userData.played,
+    emby<EmbyItems>("Items/$itemId/Similar", "Limit" to 20).items.map { it.toCard() }
+
+/** The cast of [itemId], then its directors and writers; each person once, whatever they did. */
+suspend fun MeridianClient.people(itemId: String): List<CastMember> =
+    emby<EmbyItem>("Users/me/Items/$itemId").people.groupBy { it.id }.map { (id, credits) ->
+        CastMember(
+            name = credits.first().name,
+            character = credits.mapNotNull { it.part }.distinct().joinToString(" / ").ifEmpty { null },
+            avatarSha256 = credits.firstNotNullOfOrNull { it.image },
+            personId = id,
         )
     }
+
+/** Works in the library that the person of [CastMember.personId] took part in, newest first. */
+suspend fun MeridianClient.worksOf(personId: String, offset: Int = 0, limit: Int = MeridianClient.PAGE_SIZE): ItemPage =
+    emby<EmbyItems>(
+        "Users/me/Items",
+        "PersonIds" to personId,
+        "Recursive" to true,
+        "IncludeItemTypes" to "Movie,Series",
+        "SortBy" to "PremiereDate",
+        "SortOrder" to "Descending",
+        "StartIndex" to offset,
+        "Limit" to limit,
+    ).let { page -> ItemPage(page.items.map { it.toCard() }, page.total) }
+
+private val EmbyPerson.part: String?
+    get() = when (type) {
+        "Director" -> "导演"
+        "Writer" -> "编剧"
+        else -> role?.takeIf { it.isNotBlank() }
+    }
+
+private fun EmbyItem.toCard() = ItemCard(
+    id = id,
+    libraryId = "",
+    mediaKind = if (type == "Movie") "movie" else "tv",
+    title = name,
+    releaseYear = year,
+    posterPath = imageTags["Primary"],
+    ratingTmdb = rating,
+    unplayedEpisodeCount = userData.unplayed ?: 0,
+    isPlayed = userData.played,
+)

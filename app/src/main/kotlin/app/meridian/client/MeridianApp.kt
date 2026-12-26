@@ -5,9 +5,11 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.core.content.getSystemService
 import app.meridian.client.api.MeridianClient
+import app.meridian.client.api.PlaybackSession
 import app.meridian.client.data.Session
 import app.meridian.client.data.SessionStore
 import app.meridian.client.ui.theme.AppLook
@@ -23,8 +25,12 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import ui.feice.mochi.theme.MochiGraphics
@@ -74,7 +80,28 @@ class AppContainer(private val context: Context) {
 
 /** What exists while signed in: the API client, an image loader and the player's HTTP client. */
 class SignedInScope(context: Context, val session: Session) {
-    val client = MeridianClient(session.serverUrl, OkHttp.create(), session.token)
+    /** One pool, so that the player starts on a connection the pages have already opened. */
+    private val connections = ConnectionPool()
+
+    val client = MeridianClient(session.serverUrl, OkHttp.create { config { connectionPool(connections) } }, session.token)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var ahead: Ahead? = null
+
+    /** Asks for the playback session as a play button is pressed, while the player is still opening. */
+    @Synchronized
+    fun openAhead(mediaFileId: String) {
+        ahead = Ahead(mediaFileId, SystemClock.elapsedRealtime(), scope.async { runCatching { client.playbackSession(mediaFileId) } })
+    }
+
+    /** The session asked for by [openAhead] when it is for this file and recent, else a new one. */
+    suspend fun playbackSession(mediaFileId: String): PlaybackSession {
+        val asked = synchronized(this) { ahead.also { ahead = null } }
+            ?.takeIf { it.file == mediaFileId && SystemClock.elapsedRealtime() - it.at < AHEAD_MS }
+        return asked?.answer?.await()?.getOrNull() ?: client.playbackSession(mediaFileId)
+    }
+
+    private class Ahead(val file: String, val at: Long, val answer: Deferred<Result<PlaybackSession>>)
 
     @OptIn(ExperimentalCoilApi::class)
     val images: ImageLoader = ImageLoader.Builder(context)
@@ -103,6 +130,8 @@ class SignedInScope(context: Context, val session: Session) {
     val playerHttp: OkHttpClient = run {
         val server = session.serverUrl.toHttpUrl()
         OkHttpClient.Builder()
+            .connectionPool(connections)
+            .addInterceptor(PlayLinks(server))
             // The server makes converted segments on demand and waits up to 50 s for one.
             .readTimeout(60, TimeUnit.SECONDS)
             .addInterceptor { chain ->
@@ -117,11 +146,16 @@ class SignedInScope(context: Context, val session: Session) {
     }
 
     fun close() {
+        scope.cancel()
         images.shutdown()
         outsideImages.shutdown()
         client.close()
         playerHttp.dispatcher.executorService.shutdown()
-        playerHttp.connectionPool.evictAll()
+        connections.evictAll()
+    }
+
+    private companion object {
+        const val AHEAD_MS = 10_000L
     }
 }
 

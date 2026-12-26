@@ -9,6 +9,10 @@ internal data class Frame(val left: Float, val top: Float, val width: Float, val
     fun hiddenBelow(screenHeight: Float): Float =
         if (height <= 0f) 0f else ((bottom - screenHeight) / height).coerceIn(0f, 1f)
 
+    /** How far, as a fraction of this frame's height, its lowest subtitle line goes up to clear [edge]. */
+    fun raisedAbove(edge: Float): Float =
+        if (height <= 0f) 0f else ((top + height * BASE_LINE - edge) / height).coerceIn(0f, HALF)
+
     /** The part of this frame inside a screen of [screenWidth] × [screenHeight]. */
     fun visibleOn(screenWidth: Float, screenHeight: Float): Frame {
         val l = left.coerceAtLeast(0f)

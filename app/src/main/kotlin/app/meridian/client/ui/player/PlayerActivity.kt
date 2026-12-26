@@ -88,7 +88,12 @@ class PlayerActivity : ComponentActivity() {
                         }
                         LaunchedEffect(request) { request?.let { vm.play(it.fileId, it.title, it.subtitle, it.tracks) } }
                         LaunchedEffect(vm.playing, vm.aspect) { updatePip(vm.playing, vm.aspect) }
-                        PlayerScreen(vm, inPip, onBack = ::finish)
+                        PlayerScreen(
+                            vm,
+                            inPip,
+                            onBack = ::finish,
+                            onPip = if (pipSupported) ({ enterPictureInPictureMode(pipParams()) }) else null,
+                        )
                     }
                 }
             }

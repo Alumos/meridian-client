@@ -129,6 +129,28 @@ class DiscoverTest {
         assertThat(client.similar("a").single().unplayedEpisodeCount).isEqualTo(3)
     }
 
+    @Test
+    fun `a person is listed once with everything they did, and leads to their works`() = runTest {
+        val client = MeridianClient(base, MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/Items/a")) {
+                json(
+                    """{"Id":"a","People":[{"Id":"p1","Name":"甲","Role":"角色","Type":"Actor","PrimaryImageTag":"sha"},
+                    {"Id":"p2","Name":"乙","Type":"Director"},{"Id":"p2","Name":"乙","Type":"Writer"},{"Id":"p1","Name":"甲","Type":"Director"}]}""",
+                )
+            } else {
+                assertThat(request.url.parameters["PersonIds"]).isEqualTo("p2")
+                assertThat(request.url.parameters["StartIndex"]).isEqualTo("60")
+                json("""{"Items":[{"Id":"m","Name":"片","Type":"Movie","ProductionYear":2020}],"TotalRecordCount":61}""")
+            }
+        }, token = "t")
+        val people = client.people("a")
+        assertThat(people.map { it.name to it.character }).containsExactly("甲" to "角色 / 导演", "乙" to "导演 / 编剧").inOrder()
+        assertThat(people.first().avatarSha256).isEqualTo("sha")
+        val works = client.worksOf(people.last().personId!!, offset = 60)
+        assertThat(works.total).isEqualTo(61)
+        assertThat(works.items.single().mediaKind).isEqualTo("movie")
+    }
+
     private fun reply(vararg lines: String): String {
         val array = lines.joinToString(",", "[", "]") { "\"$it\"" }
         return """{"choices":[{"message":{"content":${kotlinx.serialization.json.JsonPrimitive("```json\n$array\n```")}}}]}"""
