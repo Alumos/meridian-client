@@ -508,6 +508,12 @@ internal class MpvPlayer(
         tell("sub-pos", String.format(Locale.ROOT, "%.1f", 100 - lift * 100))
     }
 
+    /** Seconds by which sound and subtitles come later than the picture. */
+    fun delay(audio: Float, text: Float) {
+        tell("audio-delay", String.format(Locale.ROOT, "%.3f", audio))
+        tell("sub-delay", String.format(Locale.ROOT, "%.3f", text))
+    }
+
     // endregion
 
     // region Surface

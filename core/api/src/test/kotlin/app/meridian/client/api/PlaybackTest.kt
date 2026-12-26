@@ -66,6 +66,15 @@ class PlaybackTest {
     }
 
     @Test
+    fun `an episode picked from the list is what plays, unless it has no file`() {
+        val show = series(episode(1, 1, pos = 300), episode(1, 2, pos = 500, played = true), episode(1, 3, file = null), episode(1, 4, pos = 700))
+        assertThat(show.playTarget("e14")).isEqualTo(PlayTarget("f14", show.episodes[3], 700))
+        assertThat(show.playTarget("e12")).isEqualTo(PlayTarget("f12", show.episodes[1], 0))
+        assertThat(show.playTarget("e13")).isEqualTo(show.playTarget())
+        assertThat(show.playTarget("gone")).isEqualTo(show.playTarget())
+    }
+
+    @Test
     fun `movie play button resumes unless already watched`() {
         val movie = ItemDetail(
             ItemRecord("m", mediaKind = "movie", title = "Film"),
@@ -238,6 +247,20 @@ class PlaybackTest {
         assertThat(show.episodeAfter("e01")?.id).isEqualTo("e02")
         assertThat(show.episodeAfter("e02")).isNull()
         assertThat(show.episodeAfter(null)).isNull()
+    }
+
+    @Test
+    fun `the episode before follows the same rules, and the list holds one season`() {
+        val show = series(
+            episode(1, 4), episode(1, 1), episode(1, 2), episode(1, 3, file = null),
+            episode(2, 1), episode(0, 1),
+        )
+        assertThat(show.episodeBefore("e14")?.id).isEqualTo("e12")
+        assertThat(show.episodeBefore("e21")?.id).isEqualTo("e14")
+        assertThat(show.episodeBefore("e11")).isNull()
+        assertThat(show.episodeBefore("e01")).isNull()
+        assertThat(show.episodesAround("e12").map { it.id }).containsExactly("e11", "e12", "e14").inOrder()
+        assertThat(show.episodesAround(null)).isEmpty()
     }
 
     @Test

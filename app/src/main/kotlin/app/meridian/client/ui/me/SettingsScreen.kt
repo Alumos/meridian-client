@@ -28,6 +28,7 @@ import app.meridian.client.ui.player.ApiKey
 import app.meridian.client.ui.player.Card
 import app.meridian.client.ui.player.DanmakuControls
 import app.meridian.client.ui.player.DanmakuSettings
+import app.meridian.client.mpv.MpvPicture
 import app.meridian.client.ui.player.ExoSettings
 import app.meridian.client.ui.player.FitMode
 import app.meridian.client.ui.player.GestureSettings
@@ -186,18 +187,30 @@ private fun LazyListScope.kernelSettings(vm: SettingsViewModel) {
         MochiListSection {
             Choice("首选内核", kernels, vm.kernel, onPick = vm::chooseKernel)
             Choice("解码方式", ExoSettings.Decoder.entries.map { it to it.label }, exo.decoder) { vm.changeExo(exo.copy(decoder = it)) }
+            Choice("音轨语言", PlayerPrefs.AUDIO_LANGUAGES, vm.audioLanguage, onPick = vm::chooseAudioLanguage)
+            Choice("起播缓冲", ExoSettings.START_BUFFERS.map { it to seconds(it) }, exo.startBufferMs) {
+                vm.changeExo(exo.copy(startBufferMs = it))
+            }
             Choice("预读上限", ExoSettings.MAX_BUFFERS.map { it to seconds(it) }, exo.maxBufferMs) { vm.changeExo(exo.copy(maxBufferMs = it)) }
         }
     }
     item {
         val exo = vm.exo
         MochiListSection(header = Kernel.Exo.label) {
-            Choice("起播缓冲", ExoSettings.START_BUFFERS.map { it to seconds(it) }, exo.startBufferMs) {
-                vm.changeExo(exo.copy(startBufferMs = it))
-            }
             Toggle("音频直通", exo.passthrough) { vm.changeExo(exo.copy(passthrough = it)) }
             Toggle("高精度输出", exo.floatOutput) { vm.changeExo(exo.copy(floatOutput = it)) }
             Toggle("隧道播放", exo.tunneling) { vm.changeExo(exo.copy(tunneling = it)) }
+        }
+    }
+    if (Kernel.has(Kernel.Mpv)) item {
+        val picture = vm.mpv
+        MochiListSection(header = Kernel.Mpv.label) {
+            Choice("渲染画质", MpvPicture.Quality.entries.map { it to it.label }, picture.quality) { vm.changeMpv(picture.copy(quality = it)) }
+            Choice("HDR 映射", MpvPicture.ToneMapping.entries.map { it to it.label }, picture.toneMapping) {
+                vm.changeMpv(picture.copy(toneMapping = it))
+            }
+            Toggle("去色带", picture.deband) { vm.changeMpv(picture.copy(deband = it)) }
+            Toggle("去隔行", picture.deinterlace) { vm.changeMpv(picture.copy(deinterlace = it)) }
         }
     }
 }
@@ -219,6 +232,10 @@ class SettingsViewModel(context: Context, private val signedIn: SignedInScope) :
     var kernel by mutableStateOf(Kernel.preferred(prefs))
         private set
     var exo by mutableStateOf(ExoSettings.read(prefs))
+        private set
+    var mpv by mutableStateOf(MpvPicture.read(prefs))
+        private set
+    var audioLanguage by mutableStateOf(PlayerPrefs.audioLanguage(prefs))
         private set
     var gestures by mutableStateOf(GestureSettings.read(prefs))
         private set
@@ -268,6 +285,16 @@ class SettingsViewModel(context: Context, private val signedIn: SignedInScope) :
     fun changeExo(settings: ExoSettings) {
         settings.save(prefs)
         exo = settings
+    }
+
+    fun changeMpv(picture: MpvPicture) {
+        picture.save(prefs)
+        mpv = picture
+    }
+
+    fun chooseAudioLanguage(code: String) {
+        PlayerPrefs.setAudioLanguage(prefs, code)
+        audioLanguage = code
     }
 
     fun changeGestures(settings: GestureSettings) {

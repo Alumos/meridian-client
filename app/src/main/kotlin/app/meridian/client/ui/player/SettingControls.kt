@@ -1,25 +1,41 @@
 package app.meridian.client.ui.player
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import app.meridian.client.ui.common.Chip
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiChip
-import ui.feice.mochi.basic.MochiSlider
 import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListRow
@@ -58,9 +74,9 @@ internal fun DanmakuControls(settings: DanmakuSettings, onChange: (DanmakuSettin
     }
     if (!settings.visible) return
     Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MochiChip("滚动", settings.scroll, onClick = { set(settings.copy(scroll = !settings.scroll)) })
-        MochiChip("顶部", settings.atTop, onClick = { set(settings.copy(atTop = !settings.atTop)) })
-        MochiChip("底部", settings.atBottom, onClick = { set(settings.copy(atBottom = !settings.atBottom)) })
+        Chip("滚动", settings.scroll, onClick = { set(settings.copy(scroll = !settings.scroll)) })
+        Chip("顶部", settings.atTop, onClick = { set(settings.copy(atTop = !settings.atTop)) })
+        Chip("底部", settings.atBottom, onClick = { set(settings.copy(atBottom = !settings.atBottom)) })
     }
     SliderRow("不透明度", settings.opacity, DanmakuSettings.OPACITIES, percent(settings.opacity)) { set(settings.copy(opacity = it)) }
     SliderRow("字号", settings.size, DanmakuSettings.SIZES, percent(settings.size / DanmakuSettings().size)) {
@@ -87,6 +103,7 @@ private fun SliderRow(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     shown: String,
+    keySteps: Int = KEY_STEPS,
     onChange: (Float) -> Unit,
 ) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
@@ -94,14 +111,63 @@ private fun SliderRow(
             Text(label, style = MochiTheme.textStyles.bodyMedium, modifier = Modifier.weight(1f))
             Text(shown, style = MochiTheme.textStyles.bodySmall, color = MochiTheme.colorScheme.onSurfaceVariant)
         }
-        val step = (range.endInclusive - range.start) / KEY_STEPS
-        MochiSlider(
-            value.coerceIn(range),
-            onChange,
-            valueRange = range,
-            modifier = Modifier.keySteps { onChange((value + it * step).coerceIn(range)) },
-        )
+        val step = (range.endInclusive - range.start) / keySteps
+        Slider(value.coerceIn(range), range, onChange, Modifier.keySteps { onChange((value + it * step).coerceIn(range)) })
     }
+}
+
+/**
+ * Goes to where it is tapped and follows sideways drags. An upward or downward one scrolls the list
+ * it is in and leaves the value alone, which the library's slider does not.
+ */
+@Composable
+private fun Slider(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit, modifier: Modifier) {
+    val change by rememberUpdatedState(onChange)
+    val filled = MochiTheme.colorScheme.primary
+    val track = MochiTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val length = range.endInclusive - range.start
+    fun PointerInputScope.follow(x: Float) {
+        val inset = ThumbRadius.toPx()
+        change(range.start + length * ((x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f))
+    }
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(value, range)
+                setProgress {
+                    change(it.coerceIn(range))
+                    true
+                }
+            }
+            .pointerInput(range) { detectTapGestures { follow(it.x) } }
+            .pointerInput(range) {
+                detectHorizontalDragGestures { drag, _ ->
+                    drag.consume()
+                    follow(drag.position.x)
+                }
+            },
+    ) {
+        val inset = ThumbRadius.toPx()
+        val thumb = Offset(inset + (size.width - 2 * inset) * (value - range.start) / length, center.y)
+        val from = Offset(inset, center.y)
+        drawLine(track, from, Offset(size.width - inset, center.y), 6.dp.toPx(), StrokeCap.Round)
+        drawLine(filled, from, thumb, 6.dp.toPx(), StrokeCap.Round)
+        drawCircle(Color.White, inset, thumb)
+    }
+}
+
+/** Moves [label] against the picture, to a twentieth of a second. */
+@Composable
+internal fun DelayControl(label: String, seconds: Float, onChange: (Float) -> Unit) {
+    val shown = when {
+        seconds > 0 -> "延后 %.2f 秒"
+        seconds < 0 -> "提前 %.2f 秒"
+        else -> "0 秒"
+    }.format(abs(seconds))
+    SliderRow(label, seconds, -MAX_DELAY..MAX_DELAY, shown, keySteps = (MAX_DELAY * 20).toInt()) { onChange((it * 20).roundToInt() / 20f) }
+    if (seconds != 0f) Defaults { onChange(0f) }
 }
 
 /** Lets the arrow keys of a remote move what fingers drag: -1 for left, 1 for right. */
@@ -142,3 +208,5 @@ private fun percent(value: Float, signed: Boolean = false): String {
 }
 
 private const val KEY_STEPS = 20
+private const val MAX_DELAY = 5f
+private val ThumbRadius = 10.dp

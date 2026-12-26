@@ -5,11 +5,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.meridian.client.api.CastMember
 import app.meridian.client.api.ItemCard
 import app.meridian.client.api.ItemDetail
 import app.meridian.client.api.MeridianClient
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.SkipRule
+import app.meridian.client.api.people
 import app.meridian.client.api.similar
 import app.meridian.client.ui.player.TrackPick
 import kotlinx.coroutines.CancellationException
@@ -32,12 +34,19 @@ class DetailViewModel(
     /** Season shown in the episode list; `null` until the first load picks one. */
     var season by mutableStateOf<Int?>(null)
 
+    /** The episode picked from the list, which the page is then about; `null` for the one to watch next. */
+    var chosen by mutableStateOf<String?>(null)
+
     /** The other films of this one's collection that are in the library. */
     var collectionItems by mutableStateOf<List<ItemCard>>(emptyList())
         private set
 
     /** Works in the library that share genres or cast with this one. */
     var similar by mutableStateOf<List<ItemCard>>(emptyList())
+        private set
+
+    /** Cast and crew with what it takes to look up their works; the page's own cast until they arrive, or for good. */
+    var people by mutableStateOf<List<CastMember>>(emptyList())
         private set
 
     /** Rotten Tomatoes score in percent; arrives after the page, or never. */
@@ -66,15 +75,23 @@ class DetailViewModel(
     init {
         load()
         viewModelScope.launch { similar = runCatching { client.similar(itemId) }.getOrDefault(emptyList()) }
+        viewModelScope.launch { people = runCatching { client.people(itemId) }.getOrDefault(emptyList()) }
         viewModelScope.launch { isAdmin = runCatching { client.me().isAdmin }.getOrDefault(false) }
     }
 
-    /** Picks up new progress after playing; skipped until the first load is done. */
+    /**
+     * Picks up new progress after playing; skipped until the first load is done. A picked episode
+     * that has been watched to its end meanwhile gives way to the one to watch next.
+     */
     fun refreshQuietly() {
-        if (state is DetailState.Ready && !loading) load(quiet = true)
+        val before = (state as? DetailState.Ready)?.detail ?: return
+        if (loading) return
+        fun ItemDetail.watched() = episodes.firstOrNull { it.id == chosen }?.isPlayed == true
+        val unwatched = !before.watched()
+        load(quiet = true) { if (unwatched && it.watched()) chosen = null }
     }
 
-    fun load(quiet: Boolean = false) {
+    fun load(quiet: Boolean = false, onLoaded: (ItemDetail) -> Unit = {}) {
         loading = true
         if (!quiet) {
             state = DetailState.Loading
@@ -86,6 +103,7 @@ class DetailViewModel(
                 if (season == null || season !in detail.playableSeasons) {
                     season = detail.playTarget()?.episode?.seasonNumber ?: detail.playableSeasons.firstOrNull()
                 }
+                onLoaded(detail)
                 state = DetailState.Ready(detail)
                 detail.item.collection?.let { loadCollection(it.id) }
             } catch (e: CancellationException) {

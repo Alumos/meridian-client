@@ -39,6 +39,15 @@ class PictureLayoutTest {
     }
 
     @Test
+    fun `dialogue clears the controls, and stays when it already does`() {
+        val full = Frame(0f, 0f, 2400f, 1080f)
+        assertThat(full.raisedAbove(828f)).isWithin(0.001f).of(0.153f)
+        assertThat(full.raisedAbove(1080f)).isEqualTo(0f)
+        // Upright, the picture ends far above the controls.
+        assertThat(Frame(0f, 900f, 1080f, 600f).raisedAbove(2100f)).isEqualTo(0f)
+    }
+
+    @Test
     fun `nothing to place before the screen or the picture is known`() {
         assertThat(pictureFrame(0f, 0f, film, FitMode.Fit)).isNull()
         assertThat(pictureFrame(w, h, null, FitMode.Crop)).isEqualTo(Frame(0f, 0f, w, h))

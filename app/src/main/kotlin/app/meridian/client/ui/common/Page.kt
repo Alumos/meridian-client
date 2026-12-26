@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
@@ -38,8 +40,10 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.meridian.client.R
 import app.meridian.client.ui.LocalBottomBar
 import app.meridian.client.ui.LocalSideBar
 import kotlinx.collections.immutable.ImmutableList
@@ -47,6 +51,10 @@ import kotlinx.collections.immutable.toImmutableList
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarIconDropdown
 import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiChipDefaults
+import ui.feice.mochi.basic.MochiDropdown
+import ui.feice.mochi.basic.MochiDropdownDefaults
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
@@ -90,7 +98,8 @@ internal fun PaddingValues.plus(horizontal: Dp = 0.dp, top: Dp = 0.dp, bottom: D
 
 /**
  * A page under a glass title bar: [content] fills the window, pads itself with what it is given and
- * scrolls behind the bar. [scrolled] is how far the bar's own background has come in, from 0 to 1.
+ * scrolls behind the bar. [scrolled] is how far content has gone under it, from 0 to 1; it then fades
+ * out below the bar and the row pinned there, so that nothing shows through or between them.
  * [pinned] is a row of [pinnedHeight] that stays under the title.
  */
 @Composable
@@ -111,15 +120,19 @@ internal fun Page(
         end = padding.calculateEndPadding(LocalLayoutDirection.current),
     )
     Box(Modifier.fillMaxSize().background(background)) {
-        Box(Modifier.fillMaxSize().mochiBackdropSource(backdrop)) { content(padding) }
+        // The edge is part of what the glass samples, or the buttons would show what it hides.
+        Box(Modifier.fillMaxSize().mochiBackdropSource(backdrop)) {
+            content(padding)
+            Box(Modifier.fillMaxWidth().height(padding.calculateTopPadding() + EdgeFade).scrollEdge({ background }, scrolled))
+        }
         CompositionLocalProvider(LocalMochiBackdrop provides backdrop) {
             MochiTitleBar(
                 title = title,
                 modifier = Modifier.padding(sides),
                 navigationIcon = onBack?.let { { MochiBackButton(onClick = it) } },
                 actions = actions,
-                background = background,
-                backgroundProgress = scrolled,
+                background = Color.Transparent,
+                backgroundProgress = { 0f },
             )
             if (pinnedHeight > 0.dp) {
                 Box(
@@ -134,6 +147,17 @@ internal fun Page(
             }
         }
     }
+}
+
+/** How far below a bar content fades out. */
+internal val EdgeFade = 20.dp
+
+/** The page's [color] over what scrolls to the top, solid down to [EdgeFade] above the bottom and gone there. */
+internal fun Modifier.scrollEdge(color: () -> Color, shown: () -> Float): Modifier = drawBehind {
+    val alpha = shown().coerceIn(0f, 1f)
+    if (alpha == 0f) return@drawBehind
+    val solid = color()
+    drawRect(Brush.verticalGradient(listOf(solid, solid.copy(alpha = 0f)), startY = size.height - EdgeFade.toPx(), endY = size.height), alpha = alpha)
 }
 
 /** What went wrong, and a way to try again, in the middle of the page. */
@@ -177,6 +201,44 @@ internal fun BarMenu(@DrawableRes icon: Int, label: String, options: List<String
         onItemClick = onPick,
         selectedIndex = selected,
     ) { Icon(painterResource(icon), contentDescription = label) }
+}
+
+/** One of several to switch between, in the same veil as the buttons next to it. */
+@Composable
+internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val text = MochiTheme.colorScheme.onSurface
+    MochiChip(label, selected, onClick, colors = MochiChipDefaults.colors().copy(container = text.copy(alpha = 0.08f), content = text))
+}
+
+/**
+ * Text that opens a menu of [options]. Set in a line of its own it is only the text and an arrow;
+ * [veiled] makes it one of a row of [Chip]s.
+ */
+@Composable
+internal fun TextMenu(
+    label: String,
+    options: List<String>,
+    selected: Int,
+    style: TextStyle,
+    veiled: Boolean = false,
+    onPick: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val text = MochiTheme.colorScheme.onSurface
+    MochiDropdown(
+        expanded = open,
+        onExpandedChange = { open = it },
+        items = remember(options) { options.map { MochiItem(it) }.toImmutableList() },
+        onItemClick = onPick,
+        selectedIndex = selected,
+        colors = MochiDropdownDefaults.dropdownColors()
+            .copy(buttonColor = if (veiled) text.copy(alpha = 0.08f) else Color.Transparent, buttonContentColor = text),
+        buttonMinHeight = if (veiled) MochiChipDefaults.Height else 40.dp,
+        buttonPadding = if (veiled) PaddingValues(start = 14.dp, end = 8.dp) else PaddingValues(0.dp),
+    ) {
+        Text(label, style = style)
+        Icon(painterResource(R.drawable.ic_chevron_down), contentDescription = null, Modifier.size(if (veiled) 18.dp else 22.dp))
+    }
 }
 
 /** Picks one of a few [items]. In the dark the picked one is the lighter: wallpaper colours leave the default darker than its track. */

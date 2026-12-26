@@ -132,6 +132,8 @@ fun <T> PagedGrid(
     header: LazyGridScope.() -> Unit = {},
     tile: @Composable (T) -> Unit,
 ) {
+    // Something added on the server between two pages pushes the last work of one onto the next.
+    val shown = remember(pager.items) { pager.items.distinctBy(key) }
     val nearEnd by remember {
         derivedStateOf {
             val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -148,7 +150,7 @@ fun <T> PagedGrid(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             header()
-            items(pager.items, key = key) { tile(it) }
+            items(shown, key = key) { tile(it) }
             if (pager.loading && pager.items.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { Spinner() }

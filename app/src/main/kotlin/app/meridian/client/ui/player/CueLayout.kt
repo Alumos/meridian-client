@@ -99,9 +99,12 @@ internal fun arrangeCues(
     return out.mapIndexed { i, cue -> if (dialogue[i]) cue.moved(style.lift, style.shift, measure) else cue }
 }
 
-/** Gives a line without a place the spot the view would draw it at. */
+/**
+ * Gives a line without a place the spot the view would draw it at. Media3 numbers those of a WebVTT
+ * file from the bottom instead, as rows -1, -2 and so on.
+ */
 private fun Cue.placed(baseSize: Float): Cue =
-    if (bitmap == null && verticalType == Cue.TYPE_UNSET && line == Cue.DIMEN_UNSET) {
+    if (bitmap == null && verticalType == Cue.TYPE_UNSET && (line == Cue.DIMEN_UNSET || (lineType == Cue.LINE_TYPE_NUMBER && line < 0))) {
         buildUpon()
             .setLine(BASE_LINE, Cue.LINE_TYPE_FRACTION)
             .setLineAnchor(Cue.ANCHOR_TYPE_END)
@@ -205,10 +208,10 @@ private fun Cue.size(baseSize: Float): Float =
 internal const val DEFAULT_TEXT_SIZE = 0.0533f
 
 /** Where the view puts the bottom of a line without a place: above its default bottom padding. */
-private const val BASE_LINE = 0.92f
+internal const val BASE_LINE = 0.92f
 
 /** Lines placed below this, as a fraction of the picture's height, are dialogue. */
-private const val HALF = 0.5f
+internal const val HALF = 0.5f
 
 /** Kept clear between a moved line and the picture's edge. */
 private const val EDGE = 0.02f

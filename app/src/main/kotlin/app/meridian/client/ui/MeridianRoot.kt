@@ -61,11 +61,13 @@ import app.meridian.client.ui.library.ContinueScreen
 import app.meridian.client.ui.library.FavoritesScreen
 import app.meridian.client.ui.library.LibrariesScreen
 import app.meridian.client.ui.library.LibraryScreen
+import app.meridian.client.ui.library.PersonScreen
 import app.meridian.client.ui.login.LoginScreen
 import app.meridian.client.ui.me.MeScreen
 import app.meridian.client.ui.me.SettingsPage
 import app.meridian.client.ui.me.SettingsScreen
 import app.meridian.client.ui.player.PlayerActivity
+import app.meridian.client.ui.player.TrackPick
 import app.meridian.client.ui.search.SearchScreen
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
@@ -117,6 +119,10 @@ data object FavoritesRoute : NavKey
 
 @Serializable
 data object ContinueRoute : NavKey
+
+/** Works in the library that a person took part in. */
+@Serializable
+data class PersonRoute(val personId: String, val name: String) : NavKey
 
 /** Works of one library, or of all when [libraryId] is `null`. */
 @Serializable
@@ -174,9 +180,11 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
             signedIn.client.logout()
         }
     }
-    val play: (String, String, String?) -> Unit = { fileId, title, subtitle ->
-        PlayerActivity.start(context, fileId, title, subtitle)
+    val playPicked: (String, String, String?, TrackPick?) -> Unit = { fileId, title, subtitle, tracks ->
+        signedIn.openAhead(fileId)
+        PlayerActivity.start(context, fileId, title, subtitle, tracks)
     }
+    val play: (String, String, String?) -> Unit = { fileId, title, subtitle -> playPicked(fileId, title, subtitle, null) }
     val open: (String) -> Unit = { stacks.getValue(tab).add(DetailRoute(it)) }
     val openCollection: (CollectionSummary) -> Unit = { stacks.getValue(tab).add(CollectionRoute(it.tmdbId, it.name)) }
     val provider = entryProvider {
@@ -201,6 +209,9 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
                 onSessionExpired = expired,
                 onOpen = open,
             )
+        }
+        entry<PersonRoute> { route ->
+            PersonScreen(signedIn, route.personId, route.name, onBack = back, onSessionExpired = expired, onOpen = open)
         }
         entry<LibraryRoute> {
             LibrariesScreen(signedIn = signedIn, onSessionExpired = expired, onOpenLibrary = openLibrary)
@@ -278,9 +289,10 @@ private fun SignedInNavigation(container: AppContainer, signedIn: SignedInScope)
                 itemId = route.itemId,
                 onBack = back,
                 onSessionExpired = expired,
-                onPlay = { fileId, title, subtitle, tracks -> PlayerActivity.start(context, fileId, title, subtitle, tracks) },
+                onPlay = playPicked,
                 onOpen = open,
                 onOpenCollection = { id, name -> stacks.getValue(tab).add(CollectionRoute(id, name)) },
+                onOpenPerson = { id, name -> stacks.getValue(tab).add(PersonRoute(id, name)) },
             )
         }
     }

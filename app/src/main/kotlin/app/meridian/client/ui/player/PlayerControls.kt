@@ -1,5 +1,11 @@
 package app.meridian.client.ui.player
 
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.os.BatteryManager
+import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
@@ -9,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,11 +26,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,22 +49,27 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.ui.compose.state.rememberPlayPauseButtonState
 import androidx.media3.ui.compose.state.rememberProgressStateWithTickInterval
-import androidx.media3.ui.compose.state.rememberSeekBackButtonState
-import androidx.media3.ui.compose.state.rememberSeekForwardButtonState
 import app.meridian.client.R
 import app.meridian.client.ui.common.Icon
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonColors
 import ui.feice.mochi.basic.MochiButtonDefaults
@@ -78,15 +90,23 @@ internal fun Modifier.takesFocus(whenever: Boolean = true): Modifier {
     return focusRequester(focus)
 }
 
-/** Everything over the picture while the controls are [shown]; [onScrub] tells when the seek bar is held. */
+/** Buttons of the player that reach beyond playback itself. */
+internal class PlayerActions(
+    val close: () -> Unit,
+    val open: (Panel) -> Unit,
+    val nextFit: () -> Unit,
+    val rotate: () -> Unit,
+    /** `null` where the system has no small window. */
+    val pip: (() -> Unit)?,
+    val lock: () -> Unit,
+)
+
+/**
+ * Everything over the picture while the controls are [shown], edges first so that the middle stays
+ * free; [onScrub] tells when the seek bar is held.
+ */
 @Composable
-internal fun PlayerControls(
-    vm: PlayerViewModel,
-    shown: Boolean,
-    onBack: () -> Unit,
-    onPanel: (Panel) -> Unit,
-    onScrub: (Boolean) -> Unit,
-) {
+internal fun PlayerControls(vm: PlayerViewModel, shown: Boolean, actions: PlayerActions, onScrub: (Boolean) -> Unit) {
     val player = vm.player
     Box(
         Modifier
@@ -94,81 +114,137 @@ internal fun PlayerControls(
             .background(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.7f),
-                    0.25f to Color.Transparent,
-                    0.6f to Color.Transparent,
+                    0.3f to Color.Transparent,
+                    0.55f to Color.Transparent,
                     1f to Color.Black.copy(alpha = 0.8f),
                 ),
             )
             .safeDrawingPadding(),
     ) {
-        Row(
-            Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoundButton(R.drawable.ic_arrow_back, "返回", onClick = onBack)
-            Column(Modifier.weight(1f)) {
-                Text(vm.title, style = MochiTheme.textStyles.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                vm.subtitle?.takeIf { it.isNotBlank() }?.let {
-                    Text(
-                        it,
-                        color = Color.White.copy(alpha = 0.75f),
-                        style = MochiTheme.textStyles.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (vm.tiers.isNotEmpty()) {
-                PillButton(qualityLabel(vm.quality), enabled = !vm.switching) { onPanel(Panel.Quality) }
-            }
-        }
-
-        Row(
-            Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(32.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // No gradient lies under these, so they bring their own shade.
-            val shade = overPicture().copy(container = Color.Black.copy(alpha = 0.45f))
-            val back = rememberSeekBackButtonState(player)
-            val play = rememberPlayPauseButtonState(player)
-            val forward = rememberSeekForwardButtonState(player)
-            RoundButton(R.drawable.ic_fast_rewind, "快退", size = 52.dp, colors = shade, enabled = back.isEnabled, onClick = back::onClick)
-            RoundButton(
-                if (play.showPlay) R.drawable.ic_play else R.drawable.ic_pause,
-                if (play.showPlay) "播放" else "暂停",
-                size = 72.dp,
-                colors = shade,
-                enabled = play.isEnabled,
-                modifier = Modifier.takesFocus(shown),
-                onClick = play::onClick,
-            )
-            RoundButton(R.drawable.ic_fast_forward, "快进", size = 52.dp, colors = shade, enabled = forward.isEnabled, onClick = forward::onClick)
-        }
-
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Timeline(vm, onScrub)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                PillButton(speedLabel(vm.speed), R.drawable.ic_speed) { onPanel(Panel.Speed) }
-                if (vm.audioChoices.size > 1 || vm.textChoices.isNotEmpty()) {
-                    RoundButton(R.drawable.ic_subtitles, "音轨和字幕") { onPanel(Panel.Tracks) }
-                }
-                RoundButton(R.drawable.ic_aspect_ratio, "画面") { onPanel(Panel.Picture) }
-                if (vm.danmakuStatus != "disabled") {
-                    RoundButton(R.drawable.ic_danmaku, "弹幕", faded = !vm.danmakuSettings.visible) { onPanel(Panel.Danmaku) }
-                }
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            StatusLine(vm)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = ButtonGap, verticalAlignment = Alignment.CenterVertically) {
+                PlainButton(R.drawable.ic_close, "关闭", onClick = actions.close)
+                PlainButton(R.drawable.ic_aspect_ratio, "画面比例", onClick = actions.nextFit)
+                PlainButton(R.drawable.ic_rotate, "旋转", onClick = actions.rotate)
                 Spacer(Modifier.weight(1f))
-                if (vm.next != null) {
-                    PillButton("下一集", R.drawable.ic_skip_next, enabled = !vm.switching) { vm.playNext() }
+                if (vm.tiers.isNotEmpty()) {
+                    PillButton(qualityLabel(vm.quality), enabled = !vm.switching) { actions.open(Panel.Quality) }
+                }
+                actions.pip?.let { PlainButton(R.drawable.ic_pip, "画中画", onClick = it) }
+                PillButton(speedLabel(vm.speed), R.drawable.ic_speed) { actions.open(Panel.Speed) }
+            }
+        }
+
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp)) {
+            Row(horizontalArrangement = ButtonGap, verticalAlignment = Alignment.CenterVertically) {
+                PlainButton(R.drawable.ic_info, "播放信息") { actions.open(Panel.Info) }
+                Spacer(Modifier.weight(1f))
+                PlainButton(R.drawable.ic_audio, "音轨") { actions.open(Panel.Audio) }
+                PlainButton(R.drawable.ic_subtitles, "字幕") { actions.open(Panel.Subtitles) }
+                if (vm.danmakuStatus != "disabled") {
+                    PlainButton(R.drawable.ic_danmaku, "弹幕", faded = !vm.danmakuSettings.visible) { actions.open(Panel.Danmaku) }
+                }
+                PlainButton(R.drawable.ic_more_horiz, "更多") { actions.open(Panel.More) }
+            }
+            Timeline(vm, onScrub)
+            Box(Modifier.fillMaxWidth().height(BottomRow)) {
+                PlainButton(R.drawable.ic_lock_open, "锁定", Modifier.align(Alignment.CenterStart), onClick = actions.lock)
+                Row(
+                    Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val series = vm.episodes.size > 1
+                    val play = rememberPlayPauseButtonState(player)
+                    if (series) {
+                        PlainButton(R.drawable.ic_skip_previous, "上一集", enabled = vm.previous != null && !vm.switching) {
+                            vm.previous?.let(vm::playEpisode)
+                        }
+                    }
+                    PlainButton(
+                        if (play.showPlay) R.drawable.ic_play else R.drawable.ic_pause,
+                        if (play.showPlay) "播放" else "暂停",
+                        Modifier.takesFocus(shown),
+                        iconSize = 40.dp,
+                        enabled = play.isEnabled,
+                        onClick = play::onClick,
+                    )
+                    if (series) {
+                        PlainButton(R.drawable.ic_skip_next, "下一集", enabled = vm.next != null && !vm.switching) { vm.playNext() }
+                    }
+                }
+                if (vm.episodes.size > 1) {
+                    PlainButton(R.drawable.ic_list, "选集", Modifier.align(Alignment.CenterEnd)) { actions.open(Panel.Episodes) }
                 }
             }
         }
     }
 }
+
+/** All there is over a locked picture; sits where the lock was closed. */
+@Composable
+internal fun BoxScope.Unlock(onClick: () -> Unit) {
+    Box(
+        Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(horizontal = 16.dp).height(BottomRow),
+        contentAlignment = Alignment.Center,
+    ) {
+        PlainButton(R.drawable.ic_lock, "解锁", Modifier.takesFocus(), onClick = onClick)
+    }
+}
+
+/** The status bar is hidden, so the time and battery show here, with how fast the film comes in. */
+@Composable
+private fun StatusLine(vm: PlayerViewModel) {
+    val context = LocalContext.current
+    val status by produceState(DeviceStatus.of(context)) {
+        while (true) {
+            delay(STATUS_MS)
+            value = DeviceStatus.of(context)
+        }
+    }
+    // No room for the speed next to the title.
+    val upright = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val style = MochiTheme.textStyles.labelLarge.copy(fontFeatureSettings = "tnum")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(status.time, style = style, maxLines = 1)
+            if (!upright && vm.bytesPerSecond > 0) Text(speedOf(vm.bytesPerSecond), style = style, maxLines = 1)
+        }
+        Text(
+            listOfNotNull(vm.title, vm.subtitle?.takeIf { it.isNotBlank() }).joinToString("  "),
+            style = MochiTheme.textStyles.titleSmall.copy(textAlign = TextAlign.Center),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(2f),
+        )
+        Text(
+            status.battery?.let { "$it%" }.orEmpty(),
+            style = style.copy(textAlign = TextAlign.End),
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private class DeviceStatus(val time: String, val battery: Int?) {
+    companion object {
+        fun of(context: Context): DeviceStatus {
+            // Sticky: answers at once with the last known state.
+            val battery = ContextCompat.registerReceiver(
+                context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
+            val level = battery?.takeIf { scale > 0 && it.getBooleanExtra(BatteryManager.EXTRA_PRESENT, false) }
+                ?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / scale }
+            return DeviceStatus(DateFormat.getTimeFormat(context).format(Date()), level)
+        }
+    }
+}
+
+/** `6.7 MB/s`, `320 KB/s`. */
+internal fun speedOf(bytes: Long): String =
+    if (bytes >= 1_000_000) "%.1f MB/s".format(Locale.ROOT, bytes / 1e6) else "${bytes / 1000} KB/s"
 
 /** The times on both sides of the seek bar; while it is held they follow the finger. */
 @Composable
@@ -269,23 +345,23 @@ private fun SeekBar(
 internal fun overPicture(): MochiButtonColors =
     MochiButtonDefaults.colors(MochiButtonStyle.Tonal).copy(container = Color.White.copy(alpha = 0.16f), content = Color.White)
 
+/** An icon alone: what lies under it is shaded by the gradient at the edges. */
 @Composable
-private fun RoundButton(
+private fun PlainButton(
     @DrawableRes icon: Int,
     label: String,
     modifier: Modifier = Modifier,
-    size: Dp = 44.dp,
+    iconSize: Dp = 26.dp,
     enabled: Boolean = true,
     faded: Boolean = false,
-    colors: MochiButtonColors = overPicture(),
     onClick: () -> Unit,
 ) {
-    MochiIconButton(onClick, modifier, enabled = enabled, colors = colors, size = size) {
+    MochiIconButton(onClick, modifier, enabled = enabled, colors = overPicture().copy(container = Color.Transparent), size = 48.dp) {
         Icon(
             painterResource(icon),
             contentDescription = label,
-            tint = if (faded) Color.White.copy(alpha = 0.5f) else Color.White,
-            modifier = Modifier.size(size * 0.5f),
+            tint = if (faded || !enabled) Color.White.copy(alpha = 0.5f) else Color.White,
+            modifier = Modifier.size(iconSize),
         )
     }
 }
@@ -296,8 +372,8 @@ private fun PillButton(label: String, @DrawableRes icon: Int? = null, enabled: B
         onClick,
         enabled = enabled,
         colors = overPicture(),
-        minHeight = 44.dp,
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        minHeight = 36.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp),
     ) {
         icon?.let {
             Icon(painterResource(it), contentDescription = null, modifier = Modifier.size(22.dp))
@@ -306,9 +382,12 @@ private fun PillButton(label: String, @DrawableRes icon: Int? = null, enabled: B
     }
 }
 
-private fun qualityLabel(quality: Quality) = when (quality) {
+internal fun qualityLabel(quality: Quality) = when (quality) {
     Quality.Original -> "原始"
     is Quality.Converted -> quality.tier.label
 }
 
 private const val TICK_MS = 500L
+private const val STATUS_MS = 10_000L
+private val ButtonGap = Arrangement.spacedBy(8.dp)
+private val BottomRow = 56.dp

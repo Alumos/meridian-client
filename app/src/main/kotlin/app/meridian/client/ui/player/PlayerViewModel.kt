@@ -25,6 +25,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -40,6 +42,7 @@ import app.meridian.client.SignedInScope
 import app.meridian.client.api.DanmakuComment
 import app.meridian.client.api.DanmakuWindow
 import app.meridian.client.api.Episode
+import app.meridian.client.api.MediaStream
 import app.meridian.client.api.MeridianException
 import app.meridian.client.api.PlaybackSession
 import app.meridian.client.api.SessionSubtitle
@@ -50,6 +53,7 @@ import app.meridian.client.api.TranscodeSession
 import app.meridian.client.api.languageName
 import app.meridian.client.disc.Disc
 import app.meridian.client.disc.DiscException
+import app.meridian.client.mpv.MpvPicture
 import app.meridian.client.mpv.MpvPlayer
 import app.meridian.client.mpv.MpvSettings
 import app.meridian.client.mpv.MpvSources
@@ -58,6 +62,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,10 +123,22 @@ class PlayerViewModel(
     private val textTap = TextTap()
 
     private val exo = ExoSettings.read(prefs)
+    private val sync = Sync()
     private val decoders = DecoderOrder(softwareFirst = exo.decoder == ExoSettings.Decoder.Software)
 
     /** Set once the other kind of decoder has been tried for this file. */
     private var decoderSwitched = false
+
+    /** Bytes the player has read, for [bytesPerSecond]. Before [player], whose sources count into it. */
+    private val received = AtomicLong()
+    private val meter = object : TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+            received.addAndGet(bytesTransferred.toLong())
+        }
+    }
 
     private val screen = Screen.of(app)
     private val preferred = Kernel.preferred(prefs)
@@ -217,8 +234,29 @@ class PlayerViewModel(
     var aspect by mutableStateOf<Float?>(null)
         private set
 
-    /** The episode that follows, once the series has been looked up. */
+    /** The episodes on both sides, once the series has been looked up. */
     var next by mutableStateOf<Episode?>(null)
+        private set
+    var previous by mutableStateOf<Episode?>(null)
+        private set
+
+    /** The season being watched, and which of it is playing. */
+    var episodes by mutableStateOf<List<Episode>>(emptyList())
+        private set
+    var episodeId by mutableStateOf<String?>(null)
+        private set
+
+    /** What the server knows about the tracks of the file. */
+    var streams by mutableStateOf<List<MediaStream>>(emptyList())
+        private set
+
+    var bytesPerSecond by mutableLongStateOf(0L)
+        private set
+
+    /** How much later than the picture sound and subtitles come, in seconds; kept from one episode to the next. */
+    var audioDelay by mutableFloatStateOf(0f)
+        private set
+    var textDelay by mutableFloatStateOf(0f)
         private set
 
     /** Where the intro ends, while it is playing. */
@@ -336,8 +374,14 @@ class PlayerViewModel(
         changeSource { open() }
         viewModelScope.launch {
             var sinceReport = 0L
+            var measured = SystemClock.elapsedRealtime()
             while (isActive) {
                 delay(TICK_MS)
+                val now = SystemClock.elapsedRealtime()
+                if (now - measured >= METER_MS) {
+                    bytesPerSecond = received.getAndSet(0) * 1000 / (now - measured)
+                    measured = now
+                }
                 updateSkip()
                 loadDanmaku(player.currentPosition)
                 sinceReport += TICK_MS
@@ -350,7 +394,8 @@ class PlayerViewModel(
         viewModelScope.launch {
             while (isActive) {
                 delay(SUBTITLE_TICK_MS)
-                val position = player.currentPosition
+                // Subtitles that come later are those of a moment ago.
+                val position = player.currentPosition - (textDelay * 1000).toLong()
                 val translated = if (ai.bilingual) translation?.at(position).orEmpty() else emptyList()
                 showServed(position)
                 val now = translated + secondarySelected?.let(::linesOf)?.at(position).orEmpty()
@@ -380,8 +425,12 @@ class PlayerViewModel(
     /** Loads the current file, keeping a converted tier when the new file offers it too. */
     private suspend fun open() {
         try {
-            val fresh = client.playbackSession(mediaFileId)
+            val fresh = signedIn.playbackSession(mediaFileId)
             session = fresh
+            streams = fresh.streams
+            episodeId = fresh.episodeId
+            // Another show, or a film: the list is looked up again.
+            if (episodes.none { it.id == episodeId }) episodes = emptyList()
             offer = fresh.transcode
             tiers = fresh.transcode?.tiersFor(fresh.video).orEmpty()
             val start = if (fresh.isPlayed || !options.resume) 0 else fresh.resumePositionMs
@@ -404,13 +453,16 @@ class PlayerViewModel(
 
     private suspend fun lookUpNext(source: PlaybackSession) {
         val episode = source.episodeId ?: return
-        next = try {
-            client.item(source.mediaItemId).episodeAfter(episode)
+        val series = try {
+            client.item(source.mediaItemId)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            null
+            return
         }
+        next = series.episodeAfter(episode)
+        previous = series.episodeBefore(episode)
+        episodes = series.episodesAround(episode)
     }
 
     // region Engines
@@ -419,7 +471,13 @@ class PlayerViewModel(
         Kernel.Exo -> buildExo()
         Kernel.Mpv -> MpvPlayer(
             context = getApplication(),
-            settings = MpvSettings(hardware = exo.decoder == ExoSettings.Decoder.Hardware, maxBufferMs = exo.maxBufferMs),
+            settings = MpvSettings(
+                hardware = exo.decoder == ExoSettings.Decoder.Hardware,
+                startBufferMs = exo.startBufferMs,
+                maxBufferMs = exo.maxBufferMs,
+                picture = MpvPicture.read(prefs),
+                audioLanguages = audioLanguages,
+            ),
             sources = MpvSources(signedIn.playerHttp, ::sources),
             rewindMs = options.rewindSeconds * 1000L,
             forwardMs = options.forwardSeconds * 1000L,
@@ -427,11 +485,15 @@ class PlayerViewModel(
         )
     }.apply {
         trackSelectionParameters = trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguages(*audioLanguages.toTypedArray())
             .setPreferredTextLanguages(*listOfNotNull(PlayerPrefs.subtitleLanguage(prefs).ifEmpty { null }).toTypedArray())
             .build()
     }
 
-    private fun buildExo(): ExoPlayer = ExoPlayer.Builder(getApplication(), exo.renderers(getApplication(), decoders))
+    private val audioLanguages: List<String>
+        get() = listOfNotNull(PlayerPrefs.audioLanguage(prefs).ifEmpty { null })
+
+    private fun buildExo(): ExoPlayer = ExoPlayer.Builder(getApplication(), exo.renderers(getApplication(), decoders, sync))
         .setTrackSelector(exo.trackSelector(getApplication()))
         .setLoadControl(exo.loadControl())
         .setMediaSourceFactory(exoSources)
@@ -451,7 +513,7 @@ class PlayerViewModel(
 
     /** What either engine reads media with: the server's addresses, and the film inside a disc image. */
     private fun sources(calls: Call.Factory): DataSource.Factory {
-        val http = OkHttpDataSource.Factory(calls).setUserAgent(USER_AGENT)
+        val http = OkHttpDataSource.Factory(calls).setUserAgent(USER_AGENT).setTransferListener(meter)
         return DataSource.Factory { (disc?.source(image, http) ?: http).createDataSource() }
     }
 
@@ -472,6 +534,7 @@ class PlayerViewModel(
         showCues()
         mediaSession.player = next
         old.release()
+        applyDelays()
     }
 
     private fun kernelFor(source: PlaybackSession): Kernel {
@@ -692,7 +755,11 @@ class PlayerViewModel(
     }
 
     fun chooseAudio(ordinal: Int) {
-        if (ordinal == audioSelected || switching) return
+        if (ordinal == audioSelected) return
+        if (switching) {
+            notice = SWITCHING
+            return
+        }
         when (val current = quality) {
             Quality.Original -> {
                 val group = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.getOrNull(ordinal) ?: return
@@ -720,7 +787,11 @@ class PlayerViewModel(
         val converted = quality as? Quality.Converted
         val picture = if (converted != null) burnable().firstOrNull { it.key == key } else null
         if (converted != null && (picture != null || burned != null)) {
-            if (switching || key == burned?.key) return
+            if (key == burned?.key) return
+            if (switching) {
+                notice = SWITCHING
+                return
+            }
             // The subtitle is part of the picture: the server has to make another one.
             wantsTextOff = key == null
             if (key != null) wantedText = picture ?: textChoices.firstOrNull { it.key == key } ?: return
@@ -757,17 +828,38 @@ class PlayerViewModel(
         placeSubtitles()
     }
 
-    private var hiddenBelow = 0f
+    fun delayAudio(seconds: Float) {
+        audioDelay = seconds
+        applyDelays()
+    }
 
-    /** mpv draws its subtitles on the picture, whose lowest [part] is now off the screen. */
-    fun pictureHidden(part: Float) {
-        if (part == hiddenBelow) return
-        hiddenBelow = part
+    fun delayText(seconds: Float) {
+        textDelay = seconds
+        applyDelays()
+    }
+
+    private fun applyDelays() {
+        sync.audioUs = (audioDelay * 1_000_000).toLong()
+        sync.textUs = (textDelay * 1_000_000).toLong()
+        (player as? MpvPlayer)?.delay(audioDelay, textDelay)
+    }
+
+    private var hiddenBelow = 0f
+    private var raised = 0f
+
+    /**
+     * mpv draws its subtitles on the picture, whose lowest [hidden] part is off the screen, and
+     * whose dialogue moves [raised] up while the controls are there.
+     */
+    fun placePictureSubtitles(hidden: Float, raised: Float) {
+        if (hidden == hiddenBelow && raised == this.raised) return
+        hiddenBelow = hidden
+        this.raised = raised
         placeSubtitles()
     }
 
     private fun placeSubtitles() {
-        (player as? MpvPlayer)?.placeSubtitles(subtitleStyle.scale, subtitleStyle.lift + hiddenBelow)
+        (player as? MpvPlayer)?.placeSubtitles(subtitleStyle.scale, maxOf(subtitleStyle.lift, raised) + hiddenBelow)
     }
 
     /** [key] `null` turns the second track off. */
@@ -1086,8 +1178,11 @@ class PlayerViewModel(
      * watched, as when it ended or its credits were skipped.
      */
     fun playNext(finished: Boolean = false) {
-        val episode = next ?: return
-        val file = episode.primaryFileId ?: return
+        next?.let { playEpisode(it, finished) }
+    }
+
+    fun playEpisode(episode: Episode, finished: Boolean = false) {
+        val file = episode.primaryFileId?.takeIf { it != mediaFileId } ?: return
         moveTo(file, title, episodeLabel(episode.seasonNumber, episode.episodeNumber, episode.title), played = finished)
     }
 
@@ -1150,6 +1245,7 @@ class PlayerViewModel(
         decoderSwitched = false
         decoders.softwareFirst = exo.decoder == ExoSettings.Decoder.Software
         next = null
+        previous = null
         introEnd = null
         inCredits = false
         failure = null
@@ -1237,6 +1333,8 @@ class PlayerViewModel(
     }
 
     private suspend fun startConversion(tier: Tier, positionMs: Long) {
+        // What was playing goes on, also when a language in the settings picked it.
+        if (wantedAudio == null && quality == Quality.Original) wantedAudio = audioSelected
         val audio = wantedAudio?.let { session?.audio?.getOrNull(it)?.streamIndex }
         val picture = pictureToKeep()
         val burn = picture?.takeIf { it in burnable() }
@@ -1375,6 +1473,8 @@ class PlayerViewModel(
         private const val DANMAKU_PREFETCH_MS = 20_000L
         private const val DANMAKU_RETRY_MS = 30_000L
         private const val TICK_MS = 500L
+        private const val METER_MS = 1_000L
+        private const val SWITCHING = "正在切换片源，稍后再选"
         private val IO_ERRORS = 2000..2999
         private val DECODER_ERRORS = setOf(
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
